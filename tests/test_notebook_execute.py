@@ -631,7 +631,10 @@ def test_worker_startup_requires_factory_process(monkeypatch, tmp_path):
 def test_execute_notebook_uses_selected_environment(monkeypatch, tmp_path):
     commands = []
     cleanup = _Cleanup()
-    monkeypatch.setenv("CONDA_EXE", "/opt/conda/bin/conda")
+    monkeypatch.setattr(
+        "floability.environment_toolchain.discover_conda_executable",
+        lambda: "/tools/conda",
+    )
     monkeypatch.setattr(
         jupyter_runner.subprocess,
         "Popen",
@@ -650,7 +653,7 @@ def test_execute_notebook_uses_selected_environment(monkeypatch, tmp_path):
     assert result is True
     assert commands == [
         [
-            "/opt/conda/bin/conda",
+            "/tools/conda",
             "run",
             "--prefix",
             "/backpack/env",
@@ -672,8 +675,11 @@ def test_start_jupyterlab_uses_dedicated_binary_without_lab_argument(
     monkeypatch, tmp_path
 ):
     launches = []
-    monkeypatch.setenv("CONDA_EXE", "/opt/conda/bin/conda")
     _Thread.instances.clear()
+    monkeypatch.setattr(
+        "floability.environment_toolchain.discover_conda_executable",
+        lambda: "/tools/conda",
+    )
     monkeypatch.setattr(
         jupyter_runner.subprocess,
         "Popen",
@@ -694,7 +700,7 @@ def test_start_jupyterlab_uses_dedicated_binary_without_lab_argument(
     assert process.pid == 1234
     command, popen_kwargs = launches[0]
     assert command == [
-        "/opt/conda/bin/conda",
+        "/tools/conda",
         "run",
         "--prefix",
         "/backpack/env",

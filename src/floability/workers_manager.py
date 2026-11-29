@@ -35,9 +35,13 @@ from .instance_lock_manager import (
     release_workers_lock,
 )
 from .utils import (
-    get_conda_executable,
     normalize_manager_ports,
     normalize_worker_transfer_ports,
+)
+from .environment_toolchain import (
+    build_prefix_run_command,
+    conda_run_environment,
+    format_prefix_run_command,
 )
 
 FACTORY_STARTUP_GRACE_SECONDS = 2
@@ -240,16 +244,7 @@ def resolve_instance_worker_runtime(instance_path: Path) -> Tuple[str, Dict]:
 
     saved_args = metadata.get("cli_args") or {}
     manager_ports = metadata.get("manager_ports") or saved_args.get("manager_ports")
-    instance_env = os.environ.copy()
-    for key in (
-        "CONDA_PREFIX",
-        "CONDA_DEFAULT_ENV",
-        "CONDA_PROMPT_MODIFIER",
-        "CONDA_SHLVL",
-        "_CE_CONDA",
-        "_CE_M",
-    ):
-        instance_env.pop(key, None)
+    instance_env = conda_run_environment()
 
     instance_env["PATH"] = (
         str(env_dir / "bin") + os.pathsep + instance_env.get("PATH", "")
@@ -890,21 +885,22 @@ def _start_vine_factory(
 
     if manager_env_dir:
         vine_factory_path = os.path.join(manager_env_dir, "bin", "vine_factory")
-        cmd = [
-            get_conda_executable(),
-            "run",
-            "--prefix",
+        factory_command = [vine_factory_path, *vine_factory_args]
+        cmd = build_prefix_run_command(
             manager_env_dir,
-            "--no-capture-output",
-            vine_factory_path,
-            *vine_factory_args,
-        ]
+            factory_command,
+        )
+        displayed_command = format_prefix_run_command(
+            manager_env_dir,
+            factory_command,
+        )
         print(f"[workers] Using manager env for vine_factory: {manager_env_dir}")
     else:
         cmd = ["vine_factory", *vine_factory_args]
+        displayed_command = " ".join(cmd)
 
     stdout_file = os.path.join(run_dir, "vine_factory.stdout")
-    print(f"[workers] Launching: {' '.join(cmd)}")
+    print(f"[workers] Launching: {displayed_command}")
     print(f"[workers] stdout  : {os.path.abspath(stdout_file)}")
 
     stderr_file = None
