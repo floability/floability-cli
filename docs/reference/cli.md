@@ -55,14 +55,16 @@ floability run --instance <instance-name-or-path>
 - `--environment-creator auto|conda|pixi`: select the tool that creates the
   Python environment. `auto` selects Conda. Select `pixi` explicitly to use
   Pixi for creation; launching the prepared environment still uses Conda.
-- `--entrypoint FILENAME`: explicitly select the file that runs first from `workflow/`; normally unnecessary unless automatic selection is ambiguous
+- `--entrypoint PATH`: select an entrypoint by its path relative to `workflow/`,
+  for example `main.ipynb` or `analysis/main.ipynb`.
 
-Entrypoint discovery is recursive. `run` considers only `.ipynb` files;
-`execute` considers `.ipynb`, `.py`, and `.sh`. Floability selects the only
-eligible file automatically. If several are eligible, the single file whose
-stem matches the backpack directory name is preferred; otherwise use
-`--entrypoint`. The explicit value is a filename, not a path, and must be
-unique within `workflow/`.
+Automatic discovery only considers files directly in `workflow/`. `run`
+considers only `.ipynb`; `execute` considers `.ipynb`, `.py`, and `.sh`.
+Floability selects the only eligible file automatically. If several are
+eligible, it tries these names in order (ignoring extensions): the backpack
+directory name, `main`, then `workflow`. If none matches or the first matching
+name is ambiguous, use `--entrypoint`. A nested entrypoint always requires
+`--entrypoint`. Absolute paths and paths that escape `workflow/` are rejected.
 
 **Session:**
 

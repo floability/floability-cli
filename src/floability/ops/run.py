@@ -5,6 +5,7 @@ Run and execute operations for Floability CLI.
 import argparse
 import json
 import os
+import shlex
 import subprocess
 import sys
 import time
@@ -31,6 +32,7 @@ from ..backpack_manager import (
     sync_workflow_to_backpack,
 )
 from ..instance_manager import (
+    WORKFLOW_COPY_EXCLUDES,
     create_instance_structure,
     create_latest_symlink,
     record_initial_metadata,
@@ -281,7 +283,7 @@ def execute_python_script(
 
     if conda_env_dir:
         python_path = os.path.join(conda_env_dir, "bin", "python")
-        workflow_command = [python_path, "-u", script_name]
+        workflow_command = [python_path, "-u", script_abs_path]
         cmd = build_prefix_run_command(
             conda_env_dir,
             workflow_command,
@@ -291,7 +293,7 @@ def execute_python_script(
             workflow_command,
         )
     else:
-        cmd = ["python", "-u", script_name]
+        cmd = ["python", "-u", script_abs_path]
         displayed_command = " ".join(cmd)
 
     print(f"[floability] Running: {displayed_command}")
@@ -361,7 +363,7 @@ def execute_shell_script(
 
     shell_path = "/bin/bash"
     if conda_env_dir:
-        workflow_command = [shell_path, script_name]
+        workflow_command = [shell_path, script_abs_path]
         cmd = build_prefix_run_command(
             conda_env_dir,
             workflow_command,
@@ -371,7 +373,7 @@ def execute_shell_script(
             workflow_command,
         )
     else:
-        cmd = [shell_path, script_name]
+        cmd = [shell_path, script_abs_path]
         displayed_command = " ".join(cmd)
 
     print(f"[floability] Running: {displayed_command}")
@@ -994,11 +996,23 @@ def _start_workers(
 def _run_entrypoint_error(args: argparse.Namespace, entrypoint: Path) -> RuntimeError:
     """Build the actionable error for a script selected with interactive run."""
     backpack = getattr(args, "backpack", None)
-    backpack_hint = f" --backpack {backpack}" if backpack else " --backpack <path>"
+    instance = getattr(args, "instance", None)
+    source_hint = (
+        f"--instance {shlex.quote(str(instance))}"
+        if instance
+        else f"--backpack {shlex.quote(str(backpack)) if backpack else '<path>'}"
+    )
+    requested = getattr(args, "entrypoint", None)
+    entrypoint_hint = f" --entrypoint {shlex.quote(str(requested))}" if requested else ""
+    nested_hint = (
+        " To run a nested notebook, pass its workflow-relative path with --entrypoint."
+        if not requested
+        else ""
+    )
     return RuntimeError(
         f"Interactive 'floability run' requires a .ipynb entrypoint; "
         f"'{entrypoint.name}' is a {entrypoint.suffix} script. "
-        f"Use 'floability execute{backpack_hint}' instead."
+        f"Use 'floability execute {source_hint}{entrypoint_hint}' instead.{nested_hint}"
     )
 
 
@@ -1011,8 +1025,8 @@ def _resolve_entrypoint(
 
     Priority
     --------
-    1. ``--entrypoint <filename>`` — explicit filename match.
-    2. Auto-detect one eligible entrypoint.
+    1. ``--entrypoint <path>`` — exact path relative to the workflow directory.
+    2. Auto-detect an eligible top-level entrypoint.
 
     Interactive ``run`` accepts only ``.ipynb``. Batch ``execute`` accepts
     ``.ipynb``, ``.py``, and ``.sh`` entrypoints.
@@ -1037,94 +1051,78 @@ def _select_workflow_entrypoint(
     workflow_dir: Path,
     mode: str,
 ) -> tuple[Path, str]:
-    """Select a mode-compatible entrypoint from one workflow directory."""
-    requested_entrypoint = getattr(args, "entrypoint", None)
-
+    """Select an explicit workflow-relative path or auto-detect a top-level file."""
     if mode not in {"run", "execute"}:
         raise ValueError(f"Unknown workflow mode: {mode}")
 
-    # Collect all supported candidates from the workflow directory.
-    all_notebooks = [
-        path
-        for path in workflow_dir.rglob("*.ipynb")
-        if path.is_file() and ".ipynb_checkpoints" not in path.parts
-    ]
-    all_scripts = [
-        path
-        for path in workflow_dir.rglob("*.py")
-        if path.is_file() and "__pycache__" not in path.parts
-    ]
-    all_shell_scripts = [
-        path for path in workflow_dir.rglob("*.sh") if path.is_file()
-    ]
-    all_candidates = sorted(
-        all_notebooks + all_scripts + all_shell_scripts,
-        key=lambda path: str(path.relative_to(workflow_dir)),
-    )
-    eligible = all_notebooks if mode == "run" else all_candidates
-
-    entrypoint: Path | None = None
-    message: str | None = None
-
-    # ── Priority 1: --entrypoint ─────────────────────────────────────────────
-    if requested_entrypoint:
-        matches = [
-            path for path in all_candidates if path.name == requested_entrypoint
-        ]
-        if not matches:
+    supported_suffixes = {".ipynb", ".py", ".sh"}
+    workflow_root = workflow_dir.resolve()
+    requested = getattr(args, "entrypoint", None)
+    if requested:
+        relative_path = Path(requested)
+        if relative_path.is_absolute() or ".." in relative_path.parts:
             raise RuntimeError(
-                f"Entrypoint '{requested_entrypoint}' was not found in workflow/."
+                f"Entrypoint '{requested}' must be a relative path inside workflow/."
             )
-        if len(matches) > 1:
+        entrypoint = workflow_dir / relative_path
+        if any(part in WORKFLOW_COPY_EXCLUDES for part in relative_path.parts) or (
+            not entrypoint.is_file()
+        ):
+            raise RuntimeError(f"Entrypoint '{requested}' was not found in workflow/.")
+        if not entrypoint.resolve().is_relative_to(workflow_root):
             raise RuntimeError(
-                f"Entrypoint '{requested_entrypoint}' is ambiguous in workflow/."
+                f"Entrypoint '{requested}' resolves outside workflow/."
             )
-        entrypoint = matches[0]
+        if entrypoint.suffix not in supported_suffixes:
+            raise RuntimeError(
+                f"Unsupported entrypoint '{requested}'; expected .ipynb, .py, or .sh."
+            )
         if mode == "run" and entrypoint.suffix != ".ipynb":
             raise _run_entrypoint_error(args, entrypoint)
-        message = f"[floability] Using entrypoint: {entrypoint.name}"
+        return entrypoint, f"[floability] Using entrypoint: {relative_path}"
 
-    # ── Priority 2: auto-detect one eligible entrypoint ──────────────────────
-    if entrypoint is None:
-        if len(eligible) == 1:
-            entrypoint = eligible[0]
-            message = (
-                f"[floability] Auto-detected entrypoint: {entrypoint.name}"
-            )
-        elif len(eligible) > 1:
-            backpack_name = (
-                Path(args.backpack).resolve().name
-                if getattr(args, "backpack", None)
-                else None
-            )
-            named_matches = [
-                path for path in eligible if path.stem == backpack_name
-            ]
-            if len(named_matches) == 1:
-                entrypoint = named_matches[0]
-                message = (
-                    "[floability] Auto-detected backpack-named entrypoint: "
-                    f"{entrypoint.name}"
+    allowed_suffixes = {".ipynb"} if mode == "run" else supported_suffixes
+    top_level_files = sorted(
+        path
+        for path in workflow_dir.glob("*")
+        if path.suffix in supported_suffixes
+        and path.is_file()
+        and path.resolve().is_relative_to(workflow_root)
+    )
+    entry_candidates = [
+        path for path in top_level_files if path.suffix in allowed_suffixes
+    ]
+
+    if len(entry_candidates) == 1:
+        entrypoint = entry_candidates[0]
+        return entrypoint, f"[floability] Auto-detected entrypoint: {entrypoint.name}"
+
+    if len(entry_candidates) > 1:
+        backpack_path = getattr(args, "backpack", None)
+        backpack_name = Path(backpack_path).resolve().name if backpack_path else None
+        for name in (backpack_name, "main", "workflow"):
+            matches = [path for path in entry_candidates if path.stem == name]
+            if len(matches) == 1:
+                entrypoint = matches[0]
+                return entrypoint, (
+                    f"[floability] Auto-detected entrypoint: {entrypoint.name}"
                 )
-            else:
-                names = ", ".join(path.name for path in eligible)
-                raise RuntimeError(
-                    f"Multiple workflow entrypoints found: {names}. "
-                    "Select one with --entrypoint."
-                )
-
-    if entrypoint is None and mode == "run" and all_candidates:
-        raise _run_entrypoint_error(args, all_candidates[0])
-
-    if entrypoint is None:
-        expected = ".ipynb" if mode == "run" else ".ipynb, .py, or .sh"
+            if matches:
+                break  # Do not fall back when the preferred name is ambiguous.
+        names = ", ".join(path.name for path in entry_candidates)
         raise RuntimeError(
-            "No workflow entrypoint found in workflow directory. "
-            f"Expected {expected}."
+            f"Multiple workflow entrypoints found: {names}. Select one with --entrypoint."
         )
 
-    assert message is not None
-    return entrypoint, message
+    if mode == "run" and top_level_files:
+        raise _run_entrypoint_error(args, top_level_files[0])
+
+    expected = ".ipynb" if mode == "run" else ".ipynb, .py, or .sh"
+    raise RuntimeError(
+        "No workflow entrypoint found at the top level of workflow/. "
+        f"Expected {expected}. To use a nested file, pass its workflow-relative "
+        "path with --entrypoint."
+    )
 
 
 def _prepared_entrypoint(ctx: InstanceContext) -> str:

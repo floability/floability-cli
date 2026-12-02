@@ -169,11 +169,12 @@ def add_execution_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--entrypoint",
         default=None,
-        metavar="FILENAME",
+        metavar="PATH",
         help=(
-            "Filename of the workflow entrypoint inside the backpack's workflow/ directory "
-            "(e.g. 'my_script.py' or 'my_notebook.ipynb'). "
-            "Provide only the filename, not the full path."
+            "Path relative to workflow/. For example, with execute, pass "
+            "'main.py' for workflow/main.py or 'ana/main.py' for "
+            "workflow/ana/main.py. Without --entrypoint, Floability searches "
+            "only the top level of workflow/."
         ),
     )
     parser.add_argument(
