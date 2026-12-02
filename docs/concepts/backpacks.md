@@ -63,11 +63,14 @@ Keep workflow code portable:
 - avoid hardcoded cluster hostnames and ports
 - use relative paths or data targets from `data.yml`
 
-Floability searches recursively for entrypoints. Interactive `run` considers
-only `.ipynb`; batch `execute` considers `.ipynb`, `.py`, and `.sh`. One
-eligible file is selected automatically. With several candidates, the single
-file whose stem matches the backpack directory name is preferred; otherwise
-select a unique filename with `--entrypoint`.
+Floability auto-detects entrypoints only at the top level of `workflow/`.
+Interactive `run` considers only `.ipynb`; batch `execute` considers `.ipynb`,
+`.py`, and `.sh`. One eligible file is selected automatically. With several
+candidates, Floability looks for a filename that matches the backpack directory
+name, then `main`, then `workflow` (ignoring extensions). If none matches or the
+first matching name is ambiguous, use `--entrypoint`. To choose another file or
+run a nested file, pass its path relative to `workflow/`, for example
+`--entrypoint analysis/main.ipynb`.
 
 ### Software (`software/environment.yml`)
 
