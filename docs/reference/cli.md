@@ -48,7 +48,11 @@ floability run --instance <instance-name-or-path>
 
 **Core execution:**
 
-- `--backpack PATH`: backpack directory (mutually exclusive with `--instance`)
+- `--backpack SOURCE`: local directory, public HTTPS GitHub repository URL,
+  or `hub:NAME` for a repository in the `floability-hub` organization.
+  Mutually exclusive with `--instance`.
+- `--clone-to PATH`: exact checkout path for a GitHub backpack. Defaults to
+  `<base-dir>/backpacks/<owner>/<repo>`.
 - `--instance PATH_OR_NAME`: existing instance to reuse (mutually exclusive with `--backpack`)
 - `--environment PATH`: manager environment spec. Required for new instances unless auto-resolved from the backpack's `software/environment.yml`.
 - `--worker-environment PATH`: worker environment spec (optional; auto-resolved from `software/worker-environment.yml` if present)
@@ -63,6 +67,12 @@ eligible file automatically. If several are eligible, the single file whose
 stem matches the backpack directory name is preferred; otherwise use
 `--entrypoint`. The explicit value is a filename, not a path, and must be
 unique within `workflow/`.
+
+For both `run` and `execute`, use a GitHub repository-root URL (with or without
+`.git`), not a branch or file URL. Floability reuses an existing checkout with
+the same Git origin without pulling or overwriting it. Workflow files sync back
+to the local checkout unless you pass `--no-update-backpack`. Only run backpacks
+whose code you trust.
 
 **Session:**
 

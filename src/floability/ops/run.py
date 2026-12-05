@@ -30,6 +30,7 @@ from ..backpack_manager import (
     resolve_backpack_args,
     sync_workflow_to_backpack,
 )
+from ..backpack_source import resolve_backpack_source
 from ..instance_manager import (
     create_instance_structure,
     create_latest_symlink,
@@ -438,6 +439,8 @@ def _is_new_instance_required(args: argparse.Namespace) -> bool:
         raise ValueError("--backpack and --instance cannot be used together.")
 
     if getattr(args, "instance", None):
+        if getattr(args, "clone_to", None) is not None:
+            raise ValueError("--clone-to cannot be used with --instance.")
         resolved = resolve_instance(args.instance)
         if not resolved:
             raise ValueError(f"Instance reference not found: {args.instance}")
@@ -456,6 +459,11 @@ def _prepare_new_instance(args: argparse.Namespace, mode: str) -> InstanceContex
         RuntimeError: If instance creation fails.
     """
 
+    args.backpack = resolve_backpack_source(
+        getattr(args, "backpack", None),
+        base_dir=getattr(args, "base_dir", None),
+        clone_to=getattr(args, "clone_to", None),
+    )
     resolve_backpack_args(args)
 
     backpack_root = _source_backpack_root(args)
