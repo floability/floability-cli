@@ -30,7 +30,15 @@ def add_execution_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--backpack",
         required=False,
-        help="Path to the Floability backpack directory (optional).",
+        help="Backpack directory, HTTPS GitHub repository URL, or hub:NAME.",
+    )
+    parser.add_argument(
+        "--clone-to",
+        metavar="PATH",
+        help=(
+            "Exact checkout path for a GitHub backpack. Defaults to "
+            "<base-dir>/backpacks/<owner>/<repo>."
+        ),
     )
     parser.add_argument(
         "--instance",
