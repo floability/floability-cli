@@ -6,9 +6,12 @@ import os
 import re
 import shlex
 import subprocess
-from contextlib import suppress
+import sys
+from collections.abc import Iterator
+from contextlib import contextmanager, suppress
 from pathlib import Path
 from tempfile import TemporaryDirectory, mkdtemp
+from typing import Literal
 
 from .utils import normalize_cli_base_dir
 from .output import current_output
@@ -50,12 +53,36 @@ def resolve_backpack_source(
         destination = normalize_cli_base_dir(base_dir) / "backpacks" / owner / name
 
     try:
-        if _ensure_checkout(destination, url, force_checkout=force_checkout):
-            if _has_local_changes(destination):
-                raise ValueError(
-                    _checkout_choices(destination, url, mode, base_dir, clone_to)
+        if not _destination_exists(destination):
+            _clone_backpack(destination, url)
+            return str(destination)
+
+        _require_matching_origin(destination, url)
+
+        if not force_checkout:
+            if not _has_local_changes(destination):
+                current_output().emit(
+                    f"[floability] Reusing backpack checkout: {destination}"
                 )
-            current_output().emit(f"[floability] Reusing backpack checkout: {destination}")
+                return str(destination)
+
+            conflict = (
+                f"A checkout of {source} already exists at:\n  {destination}\n\n"
+                "It has local changes or differs from the last known GitHub revision."
+            )
+            commands = _checkout_commands(destination, url, mode, base_dir, clone_to)
+            choice = _choose_checkout_action(conflict, commands)
+            if choice == "local":
+                current_output().emit(
+                    f"[floability] Using local backpack as-is: {destination}"
+                )
+                return str(destination)
+            if choice == "cancel":
+                raise ValueError(
+                    "Backpack checkout canceled. The local copy was not changed."
+                )
+
+        _replace_backpack_checkout(destination, url)
     except OSError as error:
         raise RuntimeError(
             f"Could not prepare backpack at {destination}: {error}"
@@ -87,26 +114,47 @@ def _github_repository(source: str) -> tuple[str, str] | None:
     return owner, name
 
 
-def _ensure_checkout(destination: Path, url: str, *, force_checkout: bool) -> bool:
-    """Prepare a checkout; return True if reusing an existing copy."""
-    exists = destination.exists() or destination.is_symlink()
-    if exists:
+def _destination_exists(destination: Path) -> bool:
+    return destination.exists() or destination.is_symlink()
+
+
+def _clone_backpack(destination: Path, url: str) -> None:
+    """Publish a fresh clone at a destination that must still be empty."""
+    with _stage_backpack_clone(destination, url) as checkout:
+        try:
+            _publish_checkout(checkout, destination)
+        except FileExistsError as error:
+            raise RuntimeError(
+                f"Checkout destination appeared while cloning: {destination}. Retry."
+            ) from error
+
+
+def _replace_backpack_checkout(destination: Path, url: str) -> None:
+    """Stage a fresh clone before moving the existing checkout to backup."""
+    _require_matching_origin(destination, url)
+    git_dir = destination / ".git"
+    if (
+        not git_dir.is_dir()
+        or git_dir.is_symlink()
+        or (git_dir / "worktrees").is_dir()
+    ):
+        raise ValueError(
+            f"Cannot replace a linked Git checkout: {destination}. "
+            "Use --clone-to PATH to choose a new location."
+        )
+    original_stat = destination.stat()
+
+    with _stage_backpack_clone(destination, url) as checkout:
         _require_matching_origin(destination, url)
-        if not force_checkout:
-            return True
-
-        git_dir = destination / ".git"
-        if (
-            not git_dir.is_dir()
-            or git_dir.is_symlink()
-            or (git_dir / "worktrees").is_dir()
-        ):
-            raise ValueError(
-                f"Cannot replace a linked Git checkout: {destination}. "
-                "Use --clone-to PATH to choose a new location."
+        if not os.path.samestat(original_stat, destination.stat()):
+            raise RuntimeError(
+                f"Checkout changed while cloning: {destination}. Retry."
             )
-        original_stat = destination.stat()
+        _replace_checkout(checkout, destination)
 
+
+@contextmanager
+def _stage_backpack_clone(destination: Path, url: str) -> Iterator[Path]:
     destination.parent.mkdir(parents=True, exist_ok=True)
     current_output().emit(f"[floability] Cloning backpack {url} to {destination}")
 
@@ -120,23 +168,7 @@ def _ensure_checkout(destination: Path, url: str, *, force_checkout: bool) -> bo
                 result.stderr.strip() or f"Git exited with status {result.returncode}"
             )
             raise RuntimeError(f"Could not clone backpack {url}: {detail}")
-
-        if exists:
-            _require_matching_origin(destination, url)
-            if not os.path.samestat(original_stat, destination.stat()):
-                raise RuntimeError(
-                    f"Checkout changed while cloning: {destination}. Retry."
-                )
-            _replace_checkout(checkout, destination)
-            return False
-
-        try:
-            _publish_checkout(checkout, destination)
-        except FileExistsError:
-            _require_matching_origin(destination, url)
-            return True
-
-    return False
+        yield checkout
 
 
 def _require_matching_origin(destination: Path, url: str) -> None:
@@ -156,7 +188,36 @@ def _require_matching_origin(destination: Path, url: str) -> None:
     )
 
 
-def _checkout_choices(
+def _choose_checkout_action(
+    conflict: str, commands: str
+) -> Literal["local", "replace", "cancel"]:
+    """Prompt in a terminal; otherwise report the commands for both choices."""
+    if not (sys.stdin.isatty() and sys.stdout.isatty()):
+        raise ValueError(f"{conflict}\n\n{commands}")
+
+    output = current_output()
+    output.emit(
+        f"{conflict}\n\n"
+        "1. Run the local copy as-is\n"
+        "2. Back up the local copy and replace it with a fresh clone\n"
+        "3. Cancel [default]\n"
+    )
+    while True:
+        try:
+            choice = input("Choose 1, 2, or 3 [3]: ").strip()
+        except EOFError:
+            choice = ""
+
+        if choice == "1":
+            return "local"
+        if choice == "2":
+            return "replace"
+        if choice in {"", "3"}:
+            return "cancel"
+        output.emit("Choose 1, 2, or 3.")
+
+
+def _checkout_commands(
     destination: Path,
     url: str,
     mode: str,
@@ -177,8 +238,6 @@ def _checkout_choices(
         force_command.extend(["--clone-to", str(destination)])
 
     return (
-        f"GitHub backpack checkout has local changes or does not match its "
-        f"recorded GitHub revision: {destination}.\n"
         f"To run the local version:\n  {shlex.join(local_command)}\n"
         f"To replace it from GitHub (the old checkout is backed up):\n"
         f"  {shlex.join(force_command)}\n"
@@ -235,7 +294,7 @@ def _replace_checkout(checkout: Path, destination: Path) -> None:
     try:
         _publish_checkout(checkout, destination)
     except OSError as error:
-        if not destination.exists() and not destination.is_symlink():
+        if not _destination_exists(destination):
             with suppress(OSError):
                 backup.rename(destination)
                 backup_dir.rmdir()

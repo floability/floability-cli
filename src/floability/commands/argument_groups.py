@@ -50,8 +50,8 @@ def add_execution_args(parser: argparse.ArgumentParser) -> None:
         "--force-checkout",
         action="store_true",
         help=(
-            "Replace a matching GitHub checkout with a fresh clone; "
-            "back up the old checkout."
+            "Back up and replace a matching GitHub checkout with a fresh clone "
+            "without prompting."
         ),
     )
     parser.add_argument(

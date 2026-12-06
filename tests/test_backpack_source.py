@@ -21,6 +21,12 @@ def _git(directory: Path, *args: str) -> None:
     subprocess.run(["git", "-C", str(directory), *args], check=True)
 
 
+def _simulate_terminal(monkeypatch, read_selection):
+    monkeypatch.setattr(backpack_source.sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr(backpack_source.sys.stdout, "isatty", lambda: True)
+    monkeypatch.setattr("builtins.input", read_selection)
+
+
 @pytest.fixture
 def remote_repo(tmp_path, monkeypatch):
     if shutil.which("git") is None:
@@ -50,7 +56,10 @@ def remote_repo(tmp_path, monkeypatch):
     return remote
 
 
-def test_url_clones_to_owner_namespace_and_hub_requires_choice(tmp_path, remote_repo):
+def test_url_clones_to_owner_namespace_and_hub_requires_choice(
+    tmp_path, remote_repo, monkeypatch
+):
+    monkeypatch.setattr(backpack_source.sys.stdin, "isatty", lambda: False)
     base = tmp_path / "base"
     checkout = base / "backpacks" / "floability-hub" / "matrix-multiplication"
 
@@ -68,7 +77,7 @@ def test_url_clones_to_owner_namespace_and_hub_requires_choice(tmp_path, remote_
     _git(remote_repo, "commit", "--quiet", "-m", "Update upstream")
 
     args = Namespace(backpack=HUB, base_dir=str(base))
-    with pytest.raises(ValueError, match="checkout has local changes") as error:
+    with pytest.raises(ValueError, match="has local changes") as error:
         _prepare_new_instance(args, "execute")
     assert f"floability execute --backpack {checkout} --base-dir {base}" in str(
         error.value
@@ -93,8 +102,9 @@ def test_url_clones_to_owner_namespace_and_hub_requires_choice(tmp_path, remote_
 
 @pytest.mark.parametrize("change", ["untracked", "staged", "commit"])
 def test_local_changes_are_rejected_without_an_explicit_choice(
-    tmp_path, remote_repo, change
+    tmp_path, remote_repo, monkeypatch, change
 ):
+    monkeypatch.setattr(backpack_source.sys.stdin, "isatty", lambda: False)
     checkout = tmp_path / "checkout"
     backpack_source.resolve_backpack_source(HUB, clone_to=str(checkout))
     (checkout / "added-file").touch()
@@ -105,11 +115,14 @@ def test_local_changes_are_rejected_without_an_explicit_choice(
         _git(checkout, "config", "user.email", "floability-test@example.com")
         _git(checkout, "commit", "--quiet", "-m", "Local commit")
 
-    with pytest.raises(ValueError, match="checkout has local changes"):
+    with pytest.raises(ValueError, match="has local changes"):
         backpack_source.resolve_backpack_source(HUB, clone_to=str(checkout))
 
 
-def test_force_checkout_picks_upstream_and_backs_up_local_edits(tmp_path, remote_repo):
+@pytest.mark.parametrize("force_checkout", [False, True])
+def test_replacing_checkout_picks_upstream_and_backs_up_local_edits(
+    tmp_path, remote_repo, monkeypatch, capsys, force_checkout
+):
     checkout = tmp_path / "checkout"
     backpack_source.resolve_backpack_source(HUB, clone_to=str(checkout))
     main_path = Path("workflow/main.py")
@@ -118,17 +131,75 @@ def test_force_checkout_picks_upstream_and_backs_up_local_edits(tmp_path, remote
     (remote_repo / main_path).write_text("print('upstream update')\n")
     _git(remote_repo, "commit", "--quiet", "-am", "Update upstream")
 
+    def select_replacement(_prompt):
+        if force_checkout:
+            pytest.fail("--force-checkout should not prompt")
+        return "2"
+
+    _simulate_terminal(monkeypatch, select_replacement)
     assert backpack_source.resolve_backpack_source(
-        HUB, clone_to=str(checkout), force_checkout=True
+        HUB, clone_to=str(checkout), force_checkout=force_checkout
     ) == str(checkout)
     assert (checkout / main_path).read_text() == "print('upstream update')\n"
     assert not (checkout / "local-notes").exists()
     [backup] = tmp_path.glob(".floability-backup-*/checkout")
     assert (backup / main_path).read_text() == "print('local edit')\n"
     assert (backup / "local-notes").read_text() == "not committed\n"
+    output = capsys.readouterr().out
+    assert str(backup) in output
+    assert ("3. Cancel [default]" in output) is not force_checkout
     assert backpack_source.resolve_backpack_source(HUB, clone_to=str(checkout)) == str(
         checkout
     )
+
+
+def test_prompt_can_run_modified_checkout_without_replacing_it(
+    tmp_path, remote_repo, monkeypatch, capsys
+):
+    base = tmp_path / "base"
+    checkout = Path(backpack_source.resolve_backpack_source(HUB, base_dir=str(base)))
+    main = checkout / "workflow" / "main.py"
+    main.write_text("print('local edit')\n")
+
+    answers = iter(["invalid", "1"])
+    _simulate_terminal(monkeypatch, lambda _prompt: next(answers))
+    args = Namespace(backpack=HUB, base_dir=str(base), manager_name="test-manager")
+    ctx = _prepare_new_instance(args, "execute")
+    try:
+        assert ctx.entrypoint_path.read_text() == "print('local edit')\n"
+    finally:
+        release_instance_lock(ctx.root)
+
+    assert main.read_text() == "print('local edit')\n"
+    assert not list(checkout.parent.glob(".floability-backup-*"))
+    output = capsys.readouterr().out
+    assert f"A checkout of {HUB} already exists at:\n  {checkout}" in output
+    assert "last known GitHub revision" in output
+    assert "Choose 1, 2, or 3." in output
+
+
+@pytest.mark.parametrize("selection", ["3", "", None])
+def test_cancel_keeps_checkout_without_creating_instance(
+    tmp_path, remote_repo, monkeypatch, capsys, selection
+):
+    base = tmp_path / "base"
+    checkout = Path(backpack_source.resolve_backpack_source(HUB, base_dir=str(base)))
+    local_file = checkout / "local-notes"
+    local_file.write_text("keep these notes\n")
+
+    def cancel(_prompt):
+        if selection is None:
+            raise EOFError
+        return selection
+
+    _simulate_terminal(monkeypatch, cancel)
+    with pytest.raises(ValueError, match="checkout canceled"):
+        _prepare_new_instance(Namespace(backpack=HUB, base_dir=str(base)), "run")
+
+    assert local_file.read_text() == "keep these notes\n"
+    assert list(base.iterdir()) == [base / "backpacks"]
+    assert not list(checkout.parent.glob(".floability-backup-*"))
+    assert "3. Cancel [default]" in capsys.readouterr().out
 
 
 def test_failed_force_clone_preserves_checkout(tmp_path, remote_repo, monkeypatch):
@@ -195,14 +266,20 @@ def test_clone_to_is_exact_and_normal_preflight_uses_checkout(
         release_instance_lock(ctx.root)
 
 
-def test_checkout_error_quotes_custom_path_and_preserves_mode(tmp_path, remote_repo):
+@pytest.mark.parametrize("redirected_stream", ["stdin", "stdout"])
+def test_checkout_error_quotes_custom_path_and_preserves_mode(
+    tmp_path, remote_repo, monkeypatch, capsys, redirected_stream
+):
     checkout = tmp_path / "a custom checkout"
     base = tmp_path / "a custom base"
     backpack_source.resolve_backpack_source(HUB, clone_to=str(checkout))
     (checkout / "untracked").touch()
 
+    _simulate_terminal(monkeypatch, lambda _prompt: pytest.fail("Should not prompt"))
+    stream = getattr(backpack_source.sys, redirected_stream)
+    monkeypatch.setattr(stream, "isatty", lambda: False)
     args = Namespace(backpack=HUB, clone_to=str(checkout), base_dir=str(base))
-    with pytest.raises(ValueError, match="checkout has local changes") as error:
+    with pytest.raises(ValueError, match="has local changes") as error:
         _prepare_new_instance(args, "run")
 
     commands = [
@@ -225,9 +302,13 @@ def test_checkout_error_quotes_custom_path_and_preserves_mode(tmp_path, remote_r
         ],
     ]
     assert not base.exists()
+    assert "3. Cancel" not in capsys.readouterr().out
 
 
-def test_existing_checkout_with_wrong_origin_is_not_changed(tmp_path, remote_repo):
+@pytest.mark.parametrize("force_checkout", [False, True])
+def test_existing_checkout_with_wrong_origin_is_not_changed(
+    tmp_path, remote_repo, monkeypatch, capsys, force_checkout
+):
     checkout = tmp_path / "checkout"
     backpack_source.resolve_backpack_source(HUB, clone_to=str(checkout))
     _git(
@@ -238,12 +319,14 @@ def test_existing_checkout_with_wrong_origin_is_not_changed(tmp_path, remote_rep
         "https://github.com/elsewhere/matrix.git",
     )
 
+    _simulate_terminal(monkeypatch, lambda _prompt: pytest.fail("Should not prompt"))
     with pytest.raises(ValueError, match="already exists and is not a checkout"):
         backpack_source.resolve_backpack_source(
-            HUB, clone_to=str(checkout), force_checkout=True
+            HUB, clone_to=str(checkout), force_checkout=force_checkout
         )
 
     assert (checkout / "workflow" / "main.py").is_file()
+    assert "3. Cancel" not in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("symlink", [False, True])
@@ -274,6 +357,28 @@ def test_failed_clone_does_not_publish_checkout(tmp_path, monkeypatch):
         _prepare_new_instance(Namespace(backpack=HUB, clone_to=str(checkout)), "run")
 
     assert list(tmp_path.iterdir()) == []
+
+
+def test_destination_that_appears_while_cloning_is_left_untouched(
+    tmp_path, remote_repo, monkeypatch
+):
+    destination = tmp_path / "checkout"
+    real_git = backpack_source._git
+
+    def git_with_concurrent_creation(*args):
+        result = real_git(*args)
+        if args[0] == "clone":
+            destination.mkdir()
+            (destination / "unrelated-file").write_text("do not overwrite\n")
+        return result
+
+    monkeypatch.setattr(backpack_source, "_git", git_with_concurrent_creation)
+    with pytest.raises(RuntimeError, match="destination appeared while cloning"):
+        backpack_source.resolve_backpack_source(HUB, clone_to=str(destination))
+
+    assert sorted(path.name for path in destination.iterdir()) == ["unrelated-file"]
+    assert not list(tmp_path.glob(".floability-clone-*"))
+    assert not list(tmp_path.glob(".floability-backup-*"))
 
 
 def test_invalid_github_backpack_does_not_create_instance(tmp_path, remote_repo):
