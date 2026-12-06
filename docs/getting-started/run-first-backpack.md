@@ -44,8 +44,12 @@ floability run --backpack https://github.com/floability-hub/matrix-multiplicatio
 
 Without `--clone-to`, the checkout is stored under
 `<base-dir>/backpacks/floability-hub/matrix-multiplication`. Floability reuses
-it on later runs without pulling remote changes. If you already have a local
-copy, pass its directory to `--backpack`.
+the clean checkout on later runs without pulling remote changes. If you edit
+the notebook or Floability syncs its output back, the next GitHub run will
+show two commands. Pass the local checkout path to `--backpack` to keep your
+changes, or add `--force-checkout` to the GitHub command to start fresh. A
+forced checkout saves the old version next to the new one and prints the
+backup path.
 
 If you are running this command from an HPC cluster login node, you can also specify a batch type to submit worker jobs to the cluster scheduler. For example, on a Slurm cluster:
 

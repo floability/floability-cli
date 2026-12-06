@@ -41,6 +41,14 @@ def add_execution_args(parser: argparse.ArgumentParser) -> None:
         ),
     )
     parser.add_argument(
+        "--force-checkout",
+        action="store_true",
+        help=(
+            "Replace a matching GitHub checkout with a fresh clone; "
+            "back up the old checkout."
+        ),
+    )
+    parser.add_argument(
         "--instance",
         required=False,
         help="Path to an existing Floability instance directory (reuses its environment; mutually exclusive with --backpack).",

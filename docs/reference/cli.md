@@ -53,6 +53,8 @@ floability run --instance <instance-name-or-path>
   Mutually exclusive with `--instance`.
 - `--clone-to PATH`: exact checkout path for a GitHub backpack. Defaults to
   `<base-dir>/backpacks/<owner>/<repo>`.
+- `--force-checkout`: replace a matching GitHub checkout with a fresh clone
+  and save the old checkout as a backup next to it.
 - `--instance PATH_OR_NAME`: existing instance to reuse (mutually exclusive with `--backpack`)
 - `--environment PATH`: manager environment spec. Required for new instances unless auto-resolved from the backpack's `software/environment.yml`.
 - `--worker-environment PATH`: worker environment spec (optional; auto-resolved from `software/worker-environment.yml` if present)
@@ -69,10 +71,13 @@ stem matches the backpack directory name is preferred; otherwise use
 unique within `workflow/`.
 
 For both `run` and `execute`, use a GitHub repository-root URL (with or without
-`.git`), not a branch or file URL. Floability reuses an existing checkout with
-the same Git origin without pulling or overwriting it. Workflow files sync back
-to the local checkout unless you pass `--no-update-backpack`. Only run backpacks
-whose code you trust.
+`.git`), not a branch or file URL. Floability reuses a matching checkout without
+fetching if it has no local changes and its commit matches the recorded GitHub
+default branch. Otherwise, it shows two commands: one using the local checkout
+path to keep your edits, and one using `--force-checkout` to start fresh.
+Workflow files sync back to the local checkout unless you pass
+`--no-update-backpack`; saved notebook output can count as a local change.
+Only run backpacks whose code you trust.
 
 **Session:**
 

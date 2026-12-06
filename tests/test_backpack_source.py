@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import shlex
 import shutil
 import subprocess
 from argparse import Namespace
@@ -49,9 +50,7 @@ def remote_repo(tmp_path, monkeypatch):
     return remote
 
 
-def test_url_clones_to_owner_namespace_and_hub_reuses_local_edits(
-    tmp_path, remote_repo
-):
+def test_url_clones_to_owner_namespace_and_hub_requires_choice(tmp_path, remote_repo):
     base = tmp_path / "base"
     checkout = base / "backpacks" / "floability-hub" / "matrix-multiplication"
 
@@ -61,15 +60,117 @@ def test_url_clones_to_owner_namespace_and_hub_reuses_local_edits(
     assert resolved == str(checkout)
     main = checkout / "workflow" / "main.py"
     assert main.read_text() == "print('hello')\n"
+    assert backpack_source.resolve_backpack_source(HUB, base_dir=str(base)) == resolved
 
     main.write_text("print('local edit')\n")
     (remote_repo / "new-file").touch()
     _git(remote_repo, "add", "new-file")
     _git(remote_repo, "commit", "--quiet", "-m", "Update upstream")
 
-    assert backpack_source.resolve_backpack_source(HUB, base_dir=str(base)) == resolved
+    args = Namespace(backpack=HUB, base_dir=str(base))
+    with pytest.raises(ValueError, match="checkout has local changes") as error:
+        _prepare_new_instance(args, "execute")
+    assert f"floability execute --backpack {checkout} --base-dir {base}" in str(
+        error.value
+    )
+    assert (
+        f"floability execute --backpack {URL} --base-dir {base} --force-checkout"
+        in str(error.value)
+    )
+    assert list(base.iterdir()) == [base / "backpacks"]
+
+    args = Namespace(
+        backpack=str(checkout), base_dir=str(base), manager_name="test-manager"
+    )
+    ctx = _prepare_new_instance(args, "execute")
+    try:
+        assert ctx.entrypoint_path.read_text() == "print('local edit')\n"
+    finally:
+        release_instance_lock(ctx.root)
     assert main.read_text() == "print('local edit')\n"
     assert not (checkout / "new-file").exists()
+
+
+@pytest.mark.parametrize("change", ["untracked", "staged", "commit"])
+def test_local_changes_are_rejected_without_an_explicit_choice(
+    tmp_path, remote_repo, change
+):
+    checkout = tmp_path / "checkout"
+    backpack_source.resolve_backpack_source(HUB, clone_to=str(checkout))
+    (checkout / "added-file").touch()
+    if change != "untracked":
+        _git(checkout, "add", "added-file")
+    if change == "commit":
+        _git(checkout, "config", "user.name", "Floability Test")
+        _git(checkout, "config", "user.email", "floability-test@example.com")
+        _git(checkout, "commit", "--quiet", "-m", "Local commit")
+
+    with pytest.raises(ValueError, match="checkout has local changes"):
+        backpack_source.resolve_backpack_source(HUB, clone_to=str(checkout))
+
+
+def test_force_checkout_picks_upstream_and_backs_up_local_edits(tmp_path, remote_repo):
+    checkout = tmp_path / "checkout"
+    backpack_source.resolve_backpack_source(HUB, clone_to=str(checkout))
+    main_path = Path("workflow/main.py")
+    (checkout / main_path).write_text("print('local edit')\n")
+    (checkout / "local-notes").write_text("not committed\n")
+    (remote_repo / main_path).write_text("print('upstream update')\n")
+    _git(remote_repo, "commit", "--quiet", "-am", "Update upstream")
+
+    assert backpack_source.resolve_backpack_source(
+        HUB, clone_to=str(checkout), force_checkout=True
+    ) == str(checkout)
+    assert (checkout / main_path).read_text() == "print('upstream update')\n"
+    assert not (checkout / "local-notes").exists()
+    [backup] = tmp_path.glob(".floability-backup-*/checkout")
+    assert (backup / main_path).read_text() == "print('local edit')\n"
+    assert (backup / "local-notes").read_text() == "not committed\n"
+    assert backpack_source.resolve_backpack_source(HUB, clone_to=str(checkout)) == str(
+        checkout
+    )
+
+
+def test_failed_force_clone_preserves_checkout(tmp_path, remote_repo, monkeypatch):
+    checkout = tmp_path / "checkout"
+    backpack_source.resolve_backpack_source(HUB, clone_to=str(checkout))
+    main = checkout / "workflow" / "main.py"
+    main.write_text("print('local edit')\n")
+
+    real_git = backpack_source._git
+
+    def fail_clone(*args):
+        if args[0] == "clone":
+            return subprocess.CompletedProcess(args, 128, "", "server unavailable")
+        return real_git(*args)
+
+    monkeypatch.setattr(backpack_source, "_git", fail_clone)
+    with pytest.raises(RuntimeError, match="Could not clone.*server unavailable"):
+        backpack_source.resolve_backpack_source(
+            HUB, clone_to=str(checkout), force_checkout=True
+        )
+
+    assert main.read_text() == "print('local edit')\n"
+    assert not list(tmp_path.glob(".floability-backup-*"))
+
+
+def test_failed_force_publish_restores_checkout(tmp_path, remote_repo, monkeypatch):
+    checkout = tmp_path / "checkout"
+    backpack_source.resolve_backpack_source(HUB, clone_to=str(checkout))
+    main = checkout / "workflow" / "main.py"
+    main.write_text("print('local edit')\n")
+
+    def fail_publish(*args):
+        raise OSError("cannot publish checkout")
+
+    monkeypatch.setattr(backpack_source, "_publish_checkout", fail_publish)
+    with pytest.raises(RuntimeError, match="Could not publish the new checkout"):
+        backpack_source.resolve_backpack_source(
+            HUB, clone_to=str(checkout), force_checkout=True
+        )
+
+    assert main.read_text() == "print('local edit')\n"
+    assert not list(tmp_path.glob(".floability-backup-*"))
 
 
 def test_clone_to_is_exact_and_normal_preflight_uses_checkout(
@@ -94,6 +195,38 @@ def test_clone_to_is_exact_and_normal_preflight_uses_checkout(
         release_instance_lock(ctx.root)
 
 
+def test_checkout_error_quotes_custom_path_and_preserves_mode(tmp_path, remote_repo):
+    checkout = tmp_path / "a custom checkout"
+    base = tmp_path / "a custom base"
+    backpack_source.resolve_backpack_source(HUB, clone_to=str(checkout))
+    (checkout / "untracked").touch()
+
+    args = Namespace(backpack=HUB, clone_to=str(checkout), base_dir=str(base))
+    with pytest.raises(ValueError, match="checkout has local changes") as error:
+        _prepare_new_instance(args, "run")
+
+    commands = [
+        shlex.split(line.strip())
+        for line in str(error.value).splitlines()
+        if line.startswith("  floability ")
+    ]
+    assert commands == [
+        ["floability", "run", "--backpack", str(checkout), "--base-dir", str(base)],
+        [
+            "floability",
+            "run",
+            "--backpack",
+            URL,
+            "--base-dir",
+            str(base),
+            "--force-checkout",
+            "--clone-to",
+            str(checkout),
+        ],
+    ]
+    assert not base.exists()
+
+
 def test_existing_checkout_with_wrong_origin_is_not_changed(tmp_path, remote_repo):
     checkout = tmp_path / "checkout"
     backpack_source.resolve_backpack_source(HUB, clone_to=str(checkout))
@@ -106,7 +239,9 @@ def test_existing_checkout_with_wrong_origin_is_not_changed(tmp_path, remote_rep
     )
 
     with pytest.raises(ValueError, match="already exists and is not a checkout"):
-        backpack_source.resolve_backpack_source(HUB, clone_to=str(checkout))
+        backpack_source.resolve_backpack_source(
+            HUB, clone_to=str(checkout), force_checkout=True
+        )
 
     assert (checkout / "workflow" / "main.py").is_file()
 
@@ -176,9 +311,20 @@ def test_bare_name_remains_local_and_clone_to_requires_github(tmp_path):
     assert backpack_source.resolve_backpack_source("matrix-multiplication") == (
         "matrix-multiplication"
     )
-    with pytest.raises(ValueError, match="--clone-to requires"):
+    with pytest.raises(ValueError, match="only supported with a GitHub URL"):
         backpack_source.resolve_backpack_source(
             "./matrix-multiplication", clone_to=str(tmp_path / "checkout")
         )
     with pytest.raises(ValueError, match="--clone-to cannot be used with --instance"):
         _is_new_instance_required(Namespace(instance="previous", clone_to="checkout"))
+
+
+def test_force_checkout_requires_a_github_backpack():
+    with pytest.raises(ValueError, match="only supported with a GitHub URL"):
+        backpack_source.resolve_backpack_source(
+            "./matrix-multiplication", force_checkout=True
+        )
+    with pytest.raises(
+        ValueError, match="--force-checkout cannot be used with --instance"
+    ):
+        _is_new_instance_required(Namespace(instance="previous", force_checkout=True))

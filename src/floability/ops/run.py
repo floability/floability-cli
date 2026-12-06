@@ -441,6 +441,8 @@ def _is_new_instance_required(args: argparse.Namespace) -> bool:
     if getattr(args, "instance", None):
         if getattr(args, "clone_to", None) is not None:
             raise ValueError("--clone-to cannot be used with --instance.")
+        if getattr(args, "force_checkout", False):
+            raise ValueError("--force-checkout cannot be used with --instance.")
         resolved = resolve_instance(args.instance)
         if not resolved:
             raise ValueError(f"Instance reference not found: {args.instance}")
@@ -463,6 +465,8 @@ def _prepare_new_instance(args: argparse.Namespace, mode: str) -> InstanceContex
         getattr(args, "backpack", None),
         base_dir=getattr(args, "base_dir", None),
         clone_to=getattr(args, "clone_to", None),
+        force_checkout=getattr(args, "force_checkout", False),
+        mode=mode,
     )
     resolve_backpack_args(args)
 
