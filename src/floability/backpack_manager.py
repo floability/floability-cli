@@ -191,7 +191,9 @@ def resolve_backpack_args(args) -> None:
         current_output().emit(f"[floability] Error: Backpack directory not found: {backpack_dir}")
         return
 
-    current_output().emit(f"[floability] Processing backpack: {backpack_dir.stem}")
+    current_output().emit(
+        f"[floability] Processing backpack: {backpack_dir.stem}", level="debug"
+    )
 
     # Data spec
     if not getattr(args, "data_spec", None):

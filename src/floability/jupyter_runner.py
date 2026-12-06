@@ -20,7 +20,7 @@ def print_instructions_for_accessing_jupyter(
     ip_address = system_info.get("access_address", "remote.yourdomain.edu")
     username = system_info.get("username", "user")
     
-    instructions = f"""[jupyter] JupyterLab is running on port {port} on {ip_address}.
+    instructions = f"""[jupyter] JupyterLab is ready on {ip_address}:{port}.
     
     You can access it using one of the following URLs:
     local:  http://localhost:{port}/lab/?token={token}
@@ -200,8 +200,8 @@ def execute_notebook(
             proc.wait()  # Wait for the process to complete
 
         if proc.returncode == 0:
-            message = "[jupyter] Notebook executed successfully"
-            output.emit(f"{message}: {notebook_path}" if output.verbose else f"{message}.")
+            output.emit("[workflow] Notebook finished successfully.")
+            output.emit(f"[jupyter] Executed notebook: {notebook_path}", level="debug")
             return True
 
         emit_failure_log(Path(stdout_file), redact_tokens=True)

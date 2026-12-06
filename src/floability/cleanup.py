@@ -101,14 +101,11 @@ class CleanupManager:
         if self._cleanup_complete:
             return True
 
-        current_output().emit(
-            "[cleanup] Sending SIGINT to all subprocesses so they can do "
-            "their own cleanup...",
-        )
-
         tracked_groups = set(self.process_groups.values())
         if tracked_groups or self.verified_process_groups or self.verified_processes:
-            current_output().emit("[cleanup] Stopping workflow processes…")
+            output = current_output()
+            output.emit("[cleanup] Stopping workflow processes…")
+            output.emit("[cleanup] Sending SIGINT to tracked subprocesses.", level="debug")
 
         remaining_groups = self._stop_process_groups(tracked_groups)
         remaining_verified_groups = self._stop_verified_process_groups(

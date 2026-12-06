@@ -303,7 +303,9 @@ def ensure_shared_env(
     output.emit(f"[environment] Locking cache entry as read-only: {cache_info.root}", level="debug")
     _make_dir_readonly(str(cache_info.root))
 
-    output.emit(f"[environment] {env_type.capitalize()} environment ready.")
+    output.emit(
+        f"[environment] {env_type.capitalize()} environment ready.", level="debug"
+    )
 
     return cache_info
 

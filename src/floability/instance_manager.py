@@ -44,7 +44,10 @@ def create_instance_structure(
     for key in ["workflow", "logs", "metrics", "metadata"]:
         paths[key].mkdir(parents=True, exist_ok=True)
 
-    current_output().emit(f"[floability] Created instance structure at: {os.path.abspath(root)}")
+    current_output().emit(
+        f"[floability] Created instance structure at: {os.path.abspath(root)}",
+        level="debug",
+    )
     current_output().emit("[floability]   workflow/ - execution sandbox", level="debug")
     current_output().emit("[floability]   logs/     - execution logs", level="debug")
     current_output().emit("[floability]   metrics/  - performance data", level="debug")
@@ -99,7 +102,9 @@ def copy_workflow_directory(
     dest_workflow_dir.mkdir(parents=True, exist_ok=True)
     files_copied = 0
     
-    current_output().emit(f"[floability] Copying workflow directory contents...")
+    current_output().emit(
+        "[floability] Copying workflow directory contents...", level="debug"
+    )
     current_output().emit(f"[floability]   From: {source_workflow_dir}", level="debug")
     current_output().emit(f"[floability]   To:   {dest_workflow_dir}", level="debug")
     
@@ -120,7 +125,9 @@ def copy_workflow_directory(
         elif item.is_dir():
             dest_path.mkdir(parents=True, exist_ok=True)
     
-    current_output().emit(f"[floability] Copied {files_copied} file(s) from workflow directory")
+    current_output().emit(
+        f"[floability] Copied {files_copied} file(s) from workflow directory", level="debug"
+    )
     return files_copied
 
 

@@ -154,9 +154,8 @@ def execute_default_data_operation(
     policy = profile.get("policy", {})
     default_op = str(policy.get("run_operation", "fetch") or "fetch").strip().lower()
 
-    current_output().emit(f"[data] {default_op.capitalize()} profile '{profile_name}'.")
-
     if default_op == "check":
+        current_output().emit(f"[data] Checking data for profile '{profile_name}'…")
         return check_data_from_spec(
             data_spec=data_spec,
             backpack_root=backpack_root or Path.cwd(),
@@ -169,6 +168,7 @@ def execute_default_data_operation(
             target_root=target_root,
         )
     elif default_op == "fetch":
+        current_output().emit(f"[data] Preparing data for profile '{profile_name}'…")
         return fetch_data_from_spec(
             data_spec=data_spec,
             backpack_root=backpack_root,
@@ -186,6 +186,7 @@ def execute_default_data_operation(
             _out_cache_dirs=_out_cache_dirs,
         )
     elif default_op == "verify":
+        current_output().emit(f"[data] Verifying data for profile '{profile_name}'…")
         return verify_data_from_spec(
             data_spec=data_spec,
             backpack_root=backpack_root,
@@ -425,7 +426,8 @@ def fetch_data_from_spec(
             current_output().emit(f"  - {name}")
         return False
 
-    current_output().emit(f"[data:fetch] Ready: {total} item(s).")
+    unit = "item" if total == 1 else "items"
+    current_output().emit(f"[data] Data ready: {total} {unit} staged.")
     return True
 
 

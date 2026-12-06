@@ -152,6 +152,8 @@ def run_workflow(
         # name from run.json, so publish the effective identity before any
         # environment, catalog, factory, or workflow activity begins.
         _persist_run_identity(args, ctx)
+        if ctx.is_new:
+            output.emit(f"[backpack] Instance ready: {ctx.root}")
 
         # Initialize performance tracking
         perf = PerformanceTracker(
@@ -183,7 +185,9 @@ def run_workflow(
         _materialize_data(args, ctx, perf)
 
         # Step 4: Setup environment
+        output.emit("[environment] Preparing the workflow environment…")
         env_ctx = _setup_environment(args, ctx, perf)
+        output.emit("[environment] Environment ready.")
 
         # Step 5: Use the entrypoint selected before instance mutation.
         entrypoint_path = _prepared_entrypoint(ctx)
@@ -210,6 +214,11 @@ def run_workflow(
                 perf,
                 entrypoint_path,
             )
+
+        if execution_success and mode == "run":
+            output.emit("[floability] Interactive session ended.")
+        elif execution_success:
+            output.emit("[floability] Workflow completed successfully.")
 
         output.emit("[floability] Exiting run.", level="debug")
         return 0 if execution_success else 1
@@ -296,7 +305,7 @@ def execute_python_script(
 
     exec_dir = working_dir if working_dir else os.path.dirname(script_abs_path)
 
-    output.emit(f"[floability] Executing Python script: {script_name}")
+    output.emit(f"[workflow] Executing Python script '{script_name}'…")
     output.emit(f"[floability] Working directory: {exec_dir}", level="debug")
     log_file = os.path.join(run_dir, "workflow.log")
     output.emit(f"[floability] Output log: {log_file}")
@@ -379,7 +388,7 @@ def execute_shell_script(
     script_name = os.path.basename(script_abs_path)
     exec_dir = working_dir if working_dir else os.path.dirname(script_abs_path)
 
-    output.emit(f"[floability] Executing shell script: {script_name}")
+    output.emit(f"[workflow] Executing shell script '{script_name}'…")
     output.emit(f"[floability] Working directory: {exec_dir}", level="debug")
     log_file = os.path.join(run_dir, "workflow.log")
     output.emit(f"[floability] Output log: {log_file}")
@@ -509,7 +518,7 @@ def _prepare_new_instance(args: argparse.Namespace, mode: str) -> InstanceContex
         backpack_root / "workflow"
     )
 
-    current_output().emit("[floability] Preparing new instance from backpack")
+    current_output().emit(f"[backpack] Preparing '{backpack_root.name}'…")
 
     _normalize_base_and_cache_directories(args)
 
@@ -721,7 +730,7 @@ def _prepare_existing_instance(
     if not acquire_instance_lock(instance_root):
         raise RuntimeError("Failed to acquire instance run lock.")
     try:
-        current_output().emit(f"[floability] Running on existing instance: {instance_root}")
+        current_output().emit(f"[backpack] Reusing instance: {instance_root}")
 
         create_latest_symlink(str(instance_root.parent), str(instance_root))
 
@@ -841,10 +850,10 @@ def _materialize_data(
         RuntimeError: If data materialization fails and should abort.
     """
     if not ctx.is_new:
-        ctx.output.emit("[data] Reusing the instance's staged data.")
+        ctx.output.emit("[data] Data setup skipped: reusing the existing instance.")
         return
     if not getattr(args, "data_spec", None):
-        ctx.output.emit("[data] Skipping data setup: no data specification.")
+        ctx.output.emit("[data] Data setup skipped: no data specification.")
         return
 
     perf_enabled = perf.enabled
@@ -929,7 +938,6 @@ def _setup_environment(
             "Use --environment to specify a path to environment.yml."
         )
 
-    ctx.output.emit("[floability] environment setup (manager & worker)")
     setup_result = setup_manager_and_worker_envs(
         environment_spec=env_spec,
         worker_environment_spec=getattr(args, "worker_environment", None),
@@ -1199,7 +1207,7 @@ def _run_interactive(
     interrupted = False
     session_success = False
     session_error = "Interactive session ended before JupyterLab completed."
-    ctx.output.emit("[floability] JupyterLab startup")
+    ctx.output.emit("[workflow] Starting JupyterLab…")
     # JupyterLab can only open a notebook at startup; pass None for .py entrypoints
     # so it launches in the workflow directory without trying to open the script.
     nb_for_jupyter = (
@@ -1331,7 +1339,7 @@ def _execute_batch(
             output=ctx.output,
         )
     elif entrypoint_path:
-        ctx.output.emit("[floability] notebook execution")
+        ctx.output.emit(f"[workflow] Executing notebook '{Path(entrypoint_path).name}'…")
         if perf.enabled:
             perf.start_timer("notebook_execute_time")
         execution_success = execute_notebook(
@@ -1751,6 +1759,9 @@ def _finalize_interrupted_run(
         error=reason,
         state="interrupted",
     )
+
+    if cleanup_succeeded:
+        ctx.output.emit("[floability] Session stopped.")
 
 
 def _print_incomplete_cleanup_guidance(ctx: InstanceContext) -> None:

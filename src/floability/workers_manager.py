@@ -107,7 +107,7 @@ def start_workers_for_instance(
     cfg = _normalize_compute_specs(cli_args, metadata, worker_pack)
 
     output.emit(
-        f"[workers] Starting {worker_provider} ({cfg['batch_type']}, "
+        f"[workers] Starting worker factory ({cfg['batch_type']}, "
         f"up to {cfg['max_workers']} workers, {cfg['cores']} cores/worker)…"
     )
     output.emit(f"[workers] Instance: {instance_path}; manager: {manager_name}", level="debug")
