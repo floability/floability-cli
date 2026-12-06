@@ -24,29 +24,37 @@ conda activate floability-env
 
 
 
-## Get the Example Backpack
+## Run the Example Backpack
 
-Each Floability backpack is maintained in its own repository in
-[Floability Hub](https://github.com/floability-hub). For this guide, clone the
-`matrix-multiplication` backpack:
-
-```bash
-git clone https://github.com/floability-hub/matrix-multiplication.git
-cd matrix-multiplication
-```
-
-## Run the Backpack
-
-Because the repository itself is the backpack, run it from the repository root:
+Run `matrix-multiplication` directly from
+[Floability Hub](https://github.com/floability-hub). Floability uses Git to
+clone the backpack the first time:
 
 ```bash
-floability run --backpack .
+floability run --backpack hub:matrix-multiplication
 ```
+
+You can also use the full GitHub repository URL. To choose exactly where the
+backpack is cloned, pass `--clone-to`:
+
+```bash
+floability run --backpack https://github.com/floability-hub/matrix-multiplication \
+  --clone-to ./matrix-multiplication
+```
+
+Without `--clone-to`, the checkout is stored under
+`<base-dir>/backpacks/floability-hub/matrix-multiplication`. Floability reuses
+the clean checkout on later runs without pulling remote changes. If you edit
+the notebook or Floability syncs its output back, the next GitHub run will
+show two commands. Pass the local checkout path to `--backpack` to keep your
+changes, or add `--force-checkout` to the GitHub command to start fresh. A
+forced checkout saves the old version next to the new one and prints the
+backup path.
 
 If you are running this command from an HPC cluster login node, you can also specify a batch type to submit worker jobs to the cluster scheduler. For example, on a Slurm cluster:
 
 ```bash
-floability run --backpack . --batch-type slurm
+floability run --backpack hub:matrix-multiplication --batch-type slurm
 ```
 
 See [Deployment Overview](../deployment/index.md) for more on running on HPC clusters.
@@ -81,7 +89,7 @@ necessary if the Ports view retains a stale forwarding entry.
 For unattended execution that needs no browser or port forwarding, run:
 
 ```bash
-floability execute --backpack .
+floability execute --backpack hub:matrix-multiplication
 ```
 
 

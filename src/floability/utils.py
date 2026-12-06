@@ -13,6 +13,8 @@ import uuid
 from collections import namedtuple
 from pathlib import Path
 
+from .output import current_output
+
 # --- module-level caches (each expensive lookup runs at most once) -----------
 _FQDN_CACHE = None
 _CANDIDATES_CACHE = None
@@ -78,7 +80,7 @@ def get_local_ip():
         s.connect(("8.8.8.8", 80))
         return s.getsockname()[0]
     except Exception as e:
-        print(f"[utils] Warning: could not determine local IP: {e}")
+        current_output().emit(f"[utils] Warning: could not determine local IP: {e}")
         return None
     finally:
         s.close()
@@ -129,13 +131,13 @@ def _system_fqdn(timeout=2.0):
         try:
             result["fqdn"] = socket.getfqdn()
         except Exception as e:
-            print(f"[utils] Warning: getfqdn() failed with error: {e}")
+            current_output().emit(f"[utils] Warning: getfqdn() failed with error: {e}")
  
     t = threading.Thread(target=_resolve, daemon=True)
     t.start()
     t.join(timeout)
     if result["fqdn"] is None:
-        print(f"[utils] Warning: getfqdn() did not return within {timeout} seconds. Using short hostname instead.")
+        current_output().emit(f"[utils] Warning: getfqdn() did not return within {timeout} seconds. Using short hostname instead.")
  
     _FQDN_CACHE = result["fqdn"] or socket.gethostname()
     return _FQDN_CACHE
@@ -179,7 +181,7 @@ def _get_cloud_public_ip():
         ).read().decode().strip()
         return ip if (ip and _is_public_ip(ip)) else None
     except Exception as e:
-        print(f"[utils] Warning: EC2 metadata lookup failed: {e}")
+        current_output().emit(f"[utils] Warning: EC2 metadata lookup failed: {e}")
         return None
  
  
@@ -217,7 +219,7 @@ def get_access_candidates():
         candidates.append(AccessCandidate("localhost", "fallback", False))
  
     for c in candidates:
-        print(f"[utils] access candidate: {c.address} [{c.source}]")
+        current_output().emit(f"[utils] access candidate: {c.address} [{c.source}]")
  
     _CANDIDATES_CACHE = candidates
     return _CANDIDATES_CACHE
@@ -304,11 +306,11 @@ def create_unique_directory(base_dir=".", prefix="fi", max_attempts=10):
             return unique_dir
 
         except FileExistsError:
-            print(f"Collision (unlikely) on attempt {attempt}. Retrying...")
+            current_output().emit(f"Collision (unlikely) on attempt {attempt}. Retrying...")
             time.sleep(0.1)
 
         except OSError as e:
-            print(f"OS Error on attempt {attempt}: {e}")
+            current_output().emit(f"OS Error on attempt {attempt}: {e}")
             raise
 
     raise RuntimeError(
@@ -347,7 +349,7 @@ def safe_extract_tar(tar_file: Path, dest_dir: Path) -> None:
     Handles conda-pack files with absolute symlinks appropriately.
     """
 
-    print(f"Extracting '{tar_file}' into '{dest_dir}'...")
+    current_output().emit(f"Extracting '{tar_file}' into '{dest_dir}'...", level="debug")
 
     with tarfile.open(tar_file, "r:*") as tar:
 
@@ -367,18 +369,18 @@ def safe_extract_tar(tar_file: Path, dest_dir: Path) -> None:
             tar.extractall(path=dest_dir)
         except tarfile.AbsoluteLinkError as e:
             # Skip problematic symlink files - they're usually debug files and not essential
-            print(f"[utils] Skipping absolute symlink in conda-pack: {e}")
-            print("[utils] Extracting files individually, skipping problematic symlinks")
+            current_output().emit(f"[utils] Skipping absolute symlink in conda-pack: {e}")
+            current_output().emit("[utils] Extracting files individually, skipping problematic symlinks")
             
             # Extract files one by one, skipping the problematic ones
             for member in tar.getmembers():
                 try:
                     tar.extract(member, path=dest_dir)
                 except tarfile.AbsoluteLinkError as skip_error:
-                    print(f"[utils] Skipping problematic file: {member.name}")
+                    current_output().emit(f"[utils] Skipping problematic file: {member.name}")
                     continue
 
-    print(f"Extraction complete for '{tar_file}'.")
+    current_output().emit(f"Extraction complete for '{tar_file}'.", level="debug")
 
 
 def update_env_vars_in_conda(
@@ -403,13 +405,13 @@ def update_env_vars_in_conda(
                     key, value = pair.split("=")
                     f.write(f"export {key.strip()}={value.strip()}\n")
 
-                    print(
+                    current_output().emit(
                         f"[environment] Added {key.strip()}={value.strip()} to {env_vars_file}"
                     )
 
-    print(
+    current_output().emit(
         f"[environment] Updated environment variable VINE_MANAGER_NAME={manager_name} in {env_vars_file}"
     )
-    print(
+    current_output().emit(
         f"[environment] Updated environment variable VINE_MANAGER_PORTS={manager_ports} in {env_vars_file}"
     )

@@ -48,7 +48,18 @@ floability run --instance <instance-name-or-path>
 
 **Core execution:**
 
-- `--backpack PATH`: backpack directory (mutually exclusive with `--instance`)
+- `--verbose`: show extra setup details such as per-item cache decisions,
+  package-manager output, and worker launch commands. Normal output still shows
+  each major stage, the Site Configuration and Instance Environment Info
+  sections, warnings, and failure diagnostics. Full environment setup, worker,
+  and notebook execution logs are kept in the instance's `logs/` directory.
+- `--backpack SOURCE`: local directory, public HTTPS GitHub repository URL,
+  or `hub:NAME` for a repository in the `floability-hub` organization.
+  Mutually exclusive with `--instance`.
+- `--clone-to PATH`: exact checkout path for a GitHub backpack. Defaults to
+  `<base-dir>/backpacks/<owner>/<repo>`.
+- `--force-checkout`: replace a matching GitHub checkout without prompting.
+  The old checkout is saved in a `.floability-backup-*` directory next to it.
 - `--instance PATH_OR_NAME`: existing instance to reuse (mutually exclusive with `--backpack`)
 - `--environment PATH`: manager environment spec. Required for new instances unless auto-resolved from the backpack's `software/environment.yml`.
 - `--worker-environment PATH`: worker environment spec (optional; auto-resolved from `software/worker-environment.yml` if present)
@@ -63,6 +74,18 @@ eligible file automatically. If several are eligible, the single file whose
 stem matches the backpack directory name is preferred; otherwise use
 `--entrypoint`. The explicit value is a filename, not a path, and must be
 unique within `workflow/`.
+
+For both `run` and `execute`, use a GitHub repository-root URL (with or without
+`.git`), not a branch or file URL. Floability reuses a matching checkout without
+fetching if it has no local changes and its commit matches the recorded GitHub
+default branch. If a matching checkout has local changes or differs from the
+last recorded GitHub revision, an interactive terminal prompts you to run the
+local copy, back it up and replace it, or cancel (the default). In a
+non-interactive session, Floability stops and prints the commands for using the
+local path or replacing the checkout with `--force-checkout`.
+Workflow files sync back to the local checkout unless you pass
+`--no-update-backpack`; saved notebook output can count as a local change.
+Only run backpacks whose code you trust.
 
 **Session:**
 

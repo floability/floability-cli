@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from floability.cleanup import CleanupManager
 from floability.instance_lock_manager import release_instance_lock
 from floability.ops import instance as instance_ops
 from floability.ops import run as run_ops
@@ -70,7 +71,56 @@ def test_public_run_rejects_non_backpack_without_creating_base(
     assert "Missing workflow/ directory" in result.stdout
     assert "missing environment specification" in result.stdout
     assert not base_dir.exists()
-    assert "Created instance structure" not in result.stdout
+    assert "Instance ready:" not in result.stdout
+
+
+@pytest.mark.parametrize(
+    ("notebook_success", "cleanup_success"),
+    [(True, True), (False, True), (True, False)],
+)
+def test_execute_reports_stages_and_only_reports_success_after_cleanup(
+    tmp_path, monkeypatch, capsys, notebook_success, cleanup_success
+):
+    backpack = tmp_path / "example"
+    workflow = backpack / "workflow"
+    workflow.mkdir(parents=True)
+    (workflow / "example.ipynb").touch()
+    _write_environment(backpack)
+
+    args = _execution_args(backpack, tmp_path / "base")
+    args.no_worker = True
+    args.no_update_backpack = True
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "xdg"))
+    monkeypatch.setattr(run_ops, "_send_catalog_event", lambda *_args: None)
+    monkeypatch.setattr(
+        run_ops, "_setup_environment", lambda *_args: run_ops.EnvironmentContext()
+    )
+    monkeypatch.setattr(run_ops, "execute_notebook", lambda **_kwargs: notebook_success)
+    cleanup = CleanupManager()
+    if not cleanup_success:
+        monkeypatch.setattr(cleanup, "cleanup", lambda: False)
+
+    expected_success = notebook_success and cleanup_success
+    assert run_ops.run_workflow(args, cleanup, mode="execute") == (
+        0 if expected_success else 1
+    )
+    output = capsys.readouterr().out
+    stages = [
+        "[backpack] Preparing 'example'",
+        "[backpack] Instance ready:",
+        "[data] Data setup skipped: no data specification.",
+        "[environment] Preparing the workflow environment",
+        "[environment] Environment ready.",
+        "[workflow] Executing notebook 'example.ipynb'",
+    ]
+    positions = [output.index(stage) for stage in stages]
+    assert positions == sorted(positions)
+    success_message = "[floability] Workflow completed successfully."
+    assert (success_message in output) is expected_success
+    if expected_success:
+        assert output.index("All subprocesses cleaned up.") < output.index(
+            success_message
+        )
 
 
 def test_run_rejects_missing_environment_before_creating_base(tmp_path):

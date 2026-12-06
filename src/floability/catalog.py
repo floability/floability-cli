@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import random
 from . import __version__ as floability_version
+from .output import current_output
 
 
 def send_catalog_update(
@@ -43,10 +44,18 @@ def send_catalog_update(
         subprocess.run(
             ["catalog_update", "--file", update_file], check=True, capture_output=True
         )
-        print(f"[floability] Sent catalog update with manager name: {manager_name}")
+        current_output().emit(
+            f"[floability] Sent catalog update with manager name: {manager_name}",
+            level="debug",
+        )
     except subprocess.CalledProcessError as e:
-        print(f"[floability] Failed to send catalog update: {e}")
+        detail = e.stderr or ""
+        if isinstance(detail, bytes):
+            detail = detail.decode(errors="replace")
+        current_output().emit(f"[floability] Failed to send catalog update: {e}", level="warning")
+        if detail.strip():
+            current_output().emit(detail.strip(), level="warning")
     except FileNotFoundError:
-        print(
+        current_output().emit(
             "[floability] catalog_update command not found. Install cctools to enable catalog updates."
         )

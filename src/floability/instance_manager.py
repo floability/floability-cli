@@ -17,6 +17,7 @@ from typing import Dict, Optional
 
 from .utils import create_unique_directory
 from .instance_metadata import create_instance_metadata, update_instance_metadata
+from .output import current_output
 
 
 """
@@ -43,11 +44,14 @@ def create_instance_structure(
     for key in ["workflow", "logs", "metrics", "metadata"]:
         paths[key].mkdir(parents=True, exist_ok=True)
 
-    print(f"[floability] Created instance structure at: {os.path.abspath(root)}")
-    print("[floability]   workflow/ - execution sandbox")
-    print("[floability]   logs/     - execution logs")
-    print("[floability]   metrics/  - performance data")
-    print("[floability]   metadata/ - run metadata")
+    current_output().emit(
+        f"[floability] Created instance structure at: {os.path.abspath(root)}",
+        level="debug",
+    )
+    current_output().emit("[floability]   workflow/ - execution sandbox", level="debug")
+    current_output().emit("[floability]   logs/     - execution logs", level="debug")
+    current_output().emit("[floability]   metrics/  - performance data", level="debug")
+    current_output().emit("[floability]   metadata/ - run metadata", level="debug")
     return paths
 
 
@@ -64,9 +68,10 @@ def create_latest_symlink(
         latest.unlink()
     latest.symlink_to(target_dir)
     if verbose:
-        print(
+        current_output().emit(
             "[floability] Created symlink to latest instance: "
-            f"{os.path.abspath(latest)}"
+            f"{os.path.abspath(latest)}",
+            level="debug",
         )
 
 
@@ -91,15 +96,17 @@ def copy_workflow_directory(
         skip_patterns = [".ipynb_checkpoints", "__pycache__", "vine-run-info", ".git"]
     
     if not source_workflow_dir.exists():
-        print(f"[floability] Warning: Source workflow directory not found: {source_workflow_dir}")
+        current_output().emit(f"[floability] Warning: Source workflow directory not found: {source_workflow_dir}")
         return 0
     
     dest_workflow_dir.mkdir(parents=True, exist_ok=True)
     files_copied = 0
     
-    print(f"[floability] Copying workflow directory contents...")
-    print(f"[floability]   From: {source_workflow_dir}")
-    print(f"[floability]   To:   {dest_workflow_dir}")
+    current_output().emit(
+        "[floability] Copying workflow directory contents...", level="debug"
+    )
+    current_output().emit(f"[floability]   From: {source_workflow_dir}", level="debug")
+    current_output().emit(f"[floability]   To:   {dest_workflow_dir}", level="debug")
     
     for item in source_workflow_dir.rglob("*"):
         # Skip patterns
@@ -118,7 +125,9 @@ def copy_workflow_directory(
         elif item.is_dir():
             dest_path.mkdir(parents=True, exist_ok=True)
     
-    print(f"[floability] Copied {files_copied} file(s) from workflow directory")
+    current_output().emit(
+        f"[floability] Copied {files_copied} file(s) from workflow directory", level="debug"
+    )
     return files_copied
 
 
@@ -143,7 +152,7 @@ def record_initial_metadata(args, instance_paths: Dict[str, Path], mode: str) ->
         data_spec=Path(args.data_spec) if getattr(args, "data_spec", None) else None,
     )
     update_instance_metadata(metadata_file, initial, merge=False)
-    print(f"[floability] Recorded instance metadata: {metadata_file}")
+    current_output().emit(f"[floability] Recorded instance metadata: {metadata_file}", level="debug")
     return metadata_file
 
 
@@ -179,7 +188,7 @@ def prepare_instance(args, mode: str = "instance") -> Dict[str, Path]:
     try:
         record_initial_metadata(args, instance_paths, mode=mode)
     except Exception as e:
-        print(f"[floability] Warning: Could not create metadata: {e}")
+        current_output().emit(f"[floability] Warning: Could not create metadata: {e}")
 
     # Copy entire workflow directory contents (always into sandbox for instance create)
     if getattr(args, "backpack_root", None):

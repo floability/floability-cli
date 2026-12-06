@@ -28,9 +28,31 @@ def add_execution_args(parser: argparse.ArgumentParser) -> None:
         parser: ArgumentParser to add arguments to
     """
     parser.add_argument(
+        "--verbose",
+        dest="workflow_verbose",
+        action="store_true",
+        help="Show additional workflow setup and execution details.",
+    )
+    parser.add_argument(
         "--backpack",
         required=False,
-        help="Path to the Floability backpack directory (optional).",
+        help="Backpack directory, HTTPS GitHub repository URL, or hub:NAME.",
+    )
+    parser.add_argument(
+        "--clone-to",
+        metavar="PATH",
+        help=(
+            "Exact checkout path for a GitHub backpack. Defaults to "
+            "<base-dir>/backpacks/<owner>/<repo>."
+        ),
+    )
+    parser.add_argument(
+        "--force-checkout",
+        action="store_true",
+        help=(
+            "Back up and replace a matching GitHub checkout with a fresh clone "
+            "without prompting."
+        ),
     )
     parser.add_argument(
         "--instance",

@@ -22,6 +22,7 @@ from typing import Dict, Optional, Tuple
 import yaml
 
 from .cleanup import CleanupManager
+from .output import ConsoleOutput, current_output, emit_failure_log
 from .instance_lock_manager import (
     IDENTITY_GONE,
     IDENTITY_OWNED,
@@ -92,10 +93,12 @@ def start_workers_for_instance(
         raise ValueError("No manager_name found in instance metadata.")
 
     worker_pack = metadata.get("worker_environment_pack")
+    output = current_output()
     if not worker_pack:
-        print(
+        output.emit(
             "[workers] Warning: no worker environment pack in metadata — "
-            "workers will use system Python."
+            "workers will use system Python.",
+            level="warning",
         )
 
     logs_dir = str(instance_path / "logs")
@@ -103,14 +106,13 @@ def start_workers_for_instance(
     # Normalize worker settings from all sources (defaults, metadata, compute spec, CLI)
     cfg = _normalize_compute_specs(cli_args, metadata, worker_pack)
 
-    print(f"[workers] Starting {worker_provider} for instance: {instance_path}")
-    print(f"[workers]   Manager    : {manager_name}")
-    print(
-        f"[workers]   Batch type : {cfg['batch_type']}  "
-        f"Workers: {cfg['max_workers']}  Cores/worker: {cfg['cores']}"
+    output.emit(
+        f"[workers] Starting worker factory ({cfg['batch_type']}, "
+        f"up to {cfg['max_workers']} workers, {cfg['cores']} cores/worker)…"
     )
+    output.emit(f"[workers] Instance: {instance_path}; manager: {manager_name}", level="debug")
     if worker_pack:
-        print(f"[workers]   Worker env : {worker_pack}")
+        output.emit(f"[workers]   Worker env : {worker_pack}", level="debug")
 
     if not acquire_workers_lock(instance_path):
         raise RuntimeError("Workers are already starting or running for this instance.")
@@ -146,6 +148,14 @@ def start_workers_for_instance(
         except subprocess.TimeoutExpired:
             returncode = None
         if returncode is not None:
+            log_names = ["vine_factory.stdout"]
+            if detached:
+                log_names.append("vine_factory.stderr")
+            for name in log_names:
+                log_path = Path(logs_dir) / name
+                if log_path.is_file() and log_path.stat().st_size:
+                    emit_failure_log(log_path, redact_tokens=True)
+
             raise RuntimeError(
                 f"vine_factory exited immediately with status {returncode}."
             )
@@ -202,7 +212,8 @@ def start_workers_for_instance(
             ) from startup_error
         raise
 
-    print(f"[workers] Workers started. PID={proc.pid}")
+    output.emit("[workers] Worker factory started.")
+    output.emit(f"[workers] Factory PID: {proc.pid}", level="debug")
     proc.floability_identity = factory_identity
 
     return proc
@@ -282,7 +293,7 @@ def reconcile_workers_after_cleanup(
     """
     worker_data = _read_worker_metadata(instance_path)
     if not worker_data:
-        print(
+        current_output().emit(
             "[workers] Warning: cannot reconcile cleanup without "
             "workers.json."
         )
@@ -290,7 +301,7 @@ def reconcile_workers_after_cleanup(
 
     recorded_factory_pid = worker_data.get("factory_pid")
     if recorded_factory_pid != expected_factory_pid:
-        print(
+        current_output().emit(
             "[workers] Skipping cleanup reconciliation because worker state "
             "belongs to a different factory."
         )
@@ -300,7 +311,7 @@ def reconcile_workers_after_cleanup(
         expected_factory_owner is not None
         and worker_data.get("factory_owner") != expected_factory_owner
     ):
-        print(
+        current_output().emit(
             "[workers] Skipping cleanup reconciliation because worker "
             "process identity changed."
         )
@@ -334,7 +345,7 @@ def reconcile_workers_after_cleanup(
 
     factory_pgid = worker_data.get("factory_pgid")
     if not factory_pgid:
-        print(
+        current_output().emit(
             "[workers] Warning: cannot release workers.lock without the "
             "recorded factory process group."
         )
@@ -346,7 +357,7 @@ def reconcile_workers_after_cleanup(
         expected_factory_pgid=factory_pgid,
         expected_factory_owner=expected_factory_owner,
     ):
-        print("[workers] Warning: could not release the matching workers.lock.")
+        current_output().emit("[workers] Warning: could not release the matching workers.lock.")
         return False
 
     return True
@@ -356,23 +367,23 @@ def stop_workers_for_instance(instance_path: Path) -> bool:
     """Stop the owned factory process group and reconcile terminal state."""
     data = _read_worker_metadata(instance_path)
     if not data:
-        print("[workers] No worker metadata found. Workers may not be running.")
+        current_output().emit("[workers] No worker metadata found. Workers may not be running.")
         return False
 
     lock_data = read_workers_lock(instance_path)
     if data.get("status") == "stopped" and not lock_data:
-        print(f"[workers] Workers are already stopped for instance {instance_path}.")
+        current_output().emit(f"[workers] Workers are already stopped for instance {instance_path}.")
         return True
 
     factory_pid = data.get("factory_pid")
     factory_pgid = data.get("factory_pgid")
     factory_owner = data.get("factory_owner")
     if not factory_pid or not factory_pgid:
-        print("[workers] Worker metadata has no verifiable factory PID/PGID.")
+        current_output().emit("[workers] Worker metadata has no verifiable factory PID/PGID.")
         return False
 
     if not lock_data:
-        print(
+        current_output().emit(
             "[workers] Cannot safely stop workers because workers.lock is "
             "missing or unreadable."
         )
@@ -384,14 +395,14 @@ def stop_workers_for_instance(instance_path: Path) -> bool:
         or lock_data.get("factory_pgid") != factory_pgid
         or lock_data.get("factory_owner") != factory_owner
     ):
-        print(
+        current_output().emit(
             "[workers] Worker lock and metadata ownership do not match; "
             "refusing to signal."
         )
         return False
     if not factory_owner:
         if is_process_group_alive(factory_pgid):
-            print(
+            current_output().emit(
                 "[workers] Worker ownership predates process-identity "
                 "tracking; refusing to signal a live legacy process group."
             )
@@ -399,7 +410,7 @@ def stop_workers_for_instance(instance_path: Path) -> bool:
     else:
         ownership_state = process_group_identity_status(factory_owner)
         if ownership_state not in {IDENTITY_OWNED, IDENTITY_GONE}:
-            print(
+            current_output().emit(
                 "[workers] Worker process-group ownership is "
                 f"{ownership_state}; refusing to signal."
             )
@@ -415,7 +426,7 @@ def stop_workers_for_instance(instance_path: Path) -> bool:
     if not _write_worker_metadata(instance_path, stopping_data):
         return False
 
-    print(
+    current_output().emit(
         f"[workers] Stopping workers for instance {instance_path} "
         f"(PID={factory_pid}, PGID={factory_pgid})"
     )
@@ -653,39 +664,39 @@ def get_worker_status(instance_path: Path) -> Dict:
 def print_worker_status(instance_path: Path) -> bool:
     """Print a human-readable worker status summary to stdout."""
     sep = "=" * 70
-    print(f"[workers] Status for instance: {instance_path}")
-    print(sep)
+    current_output().emit(f"[workers] Status for instance: {instance_path}")
+    current_output().emit(sep)
     status = get_worker_status(instance_path)
 
     meta = status["metadata"]
     if meta:
-        print(f"  Manager name    : {meta.get('manager_name', 'N/A')}")
-        print(f"  Instance created: {meta.get('created_at', 'N/A')}")
+        current_output().emit(f"  Manager name    : {meta.get('manager_name', 'N/A')}")
+        current_output().emit(f"  Instance created: {meta.get('created_at', 'N/A')}")
 
     wd = status["worker_data"]
     if wd:
-        print("\n  Worker configuration:")
-        print(f"    Factory PID    : {wd.get('factory_pid', 'N/A')}")
-        print(f"    Factory PGID   : {wd.get('factory_pgid', 'N/A')}")
-        print(f"    Recorded status: {wd.get('status', 'unknown')}")
-        print(f"    Batch type     : {wd.get('batch_type', 'N/A')}")
-        print(f"    Workers        : {wd.get('workers', 'N/A')}")
-        print(f"    Cores/worker   : {wd.get('cores_per_worker', 'N/A')}")
+        current_output().emit("\n  Worker configuration:")
+        current_output().emit(f"    Factory PID    : {wd.get('factory_pid', 'N/A')}")
+        current_output().emit(f"    Factory PGID   : {wd.get('factory_pgid', 'N/A')}")
+        current_output().emit(f"    Recorded status: {wd.get('status', 'unknown')}")
+        current_output().emit(f"    Batch type     : {wd.get('batch_type', 'N/A')}")
+        current_output().emit(f"    Workers        : {wd.get('workers', 'N/A')}")
+        current_output().emit(f"    Cores/worker   : {wd.get('cores_per_worker', 'N/A')}")
     else:
-        print("\n  No worker metadata found.")
+        current_output().emit("\n  No worker metadata found.")
 
-    print(f"\n  Lifecycle state : {status['lifecycle_state']}")
-    print(f"  Liveness source : {status['liveness_source']}")
-    print(f"  Process/group alive: {'Yes' if status['process_running'] else 'No'}")
-    print(f"  State consistent: {'Yes' if status['consistent'] else 'No'}")
+    current_output().emit(f"\n  Lifecycle state : {status['lifecycle_state']}")
+    current_output().emit(f"  Liveness source : {status['liveness_source']}")
+    current_output().emit(f"  Process/group alive: {'Yes' if status['process_running'] else 'No'}")
+    current_output().emit(f"  State consistent: {'Yes' if status['consistent'] else 'No'}")
     for diagnostic in status["diagnostics"]:
-        print(f"  Note             : {diagnostic}")
+        current_output().emit(f"  Note             : {diagnostic}")
 
     log_file = instance_path / "logs" / "vine_factory.stdout"
     if log_file.exists():
-        print("\n" + sep)
-        print("  Last 20 lines of vine_factory.stdout:")
-        print(sep)
+        current_output().emit("\n" + sep)
+        current_output().emit("  Last 20 lines of vine_factory.stdout:")
+        current_output().emit(sep)
         try:
             out = subprocess.run(
                 ["tail", "-n", "20", str(log_file)],
@@ -693,12 +704,12 @@ def print_worker_status(instance_path: Path) -> bool:
                 text=True,
                 check=True,
             )
-            print(out.stdout)
+            current_output().emit(out.stdout)
         except Exception as e:
-            print(f"  [error] Could not read log: {e}")
+            current_output().emit(f"  [error] Could not read log: {e}")
     else:
-        print(f"\n  Log file not found: {log_file}")
-    print(sep)
+        current_output().emit(f"\n  Log file not found: {log_file}")
+    current_output().emit(sep)
     return status["consistent"]
 
 
@@ -802,10 +813,10 @@ def _normalize_compute_specs(
                 },
             )
         except FileNotFoundError:
-            print(f"[workers] Error: compute spec '{compute_spec}' not found.")
+            current_output().emit(f"[workers] Error: compute spec '{compute_spec}' not found.")
             sys.exit(1)
         except Exception as e:
-            print(f"[workers] Error reading compute spec: {e}")
+            current_output().emit(f"[workers] Error reading compute spec: {e}")
             sys.exit(1)
 
     _merge(
@@ -883,6 +894,7 @@ def _start_vine_factory(
     if cfg.get("debug_workers"):
         vine_factory_args.append("--debug-workers")
 
+    output = current_output()
     if manager_env_dir:
         vine_factory_path = os.path.join(manager_env_dir, "bin", "vine_factory")
         factory_command = [vine_factory_path, *vine_factory_args]
@@ -894,19 +906,18 @@ def _start_vine_factory(
             manager_env_dir,
             factory_command,
         )
-        print(f"[workers] Using manager env for vine_factory: {manager_env_dir}")
+        output.emit(
+            f"[workers] Using manager env for vine_factory: {manager_env_dir}",
+            level="debug",
+        )
     else:
         cmd = ["vine_factory", *vine_factory_args]
         displayed_command = " ".join(cmd)
 
     stdout_file = os.path.join(run_dir, "vine_factory.stdout")
-    print(f"[workers] Launching: {displayed_command}")
-    print(f"[workers] stdout  : {os.path.abspath(stdout_file)}")
-
-    stderr_file = None
-    if detached:
-        stderr_file = os.path.join(run_dir, "vine_factory.stderr")
-        print(f"[workers] stderr  : {os.path.abspath(stderr_file)}")
+    stderr_file = os.path.join(run_dir, "vine_factory.stderr")
+    output.emit(f"[workers] Launching: {displayed_command}", level="debug")
+    output.emit(f"[workers] Factory logs: {stdout_file} and {stderr_file}")
 
     try:
         stdout_fh = open(stdout_file, "w")
@@ -915,7 +926,7 @@ def _start_vine_factory(
 
     stderr_fh = None
     try:
-        if stderr_file:
+        if detached:
             stderr_fh = open(stderr_file, "w")
         proc = subprocess.Popen(
             cmd,
@@ -941,13 +952,35 @@ def _start_vine_factory(
         stderr_fh.close()
 
     if not detached:
-        threading.Thread(target=_stream_stderr, args=(proc,), daemon=True).start()
+        threading.Thread(
+            target=_stream_stderr, args=(proc, Path(stderr_file), output), daemon=True
+        ).start()
     return proc
 
 
-def _stream_stderr(proc) -> None:
-    for line in proc.stderr:
-        print(f"[workers] vine_factory: {line.strip()}")
+def _stream_stderr(proc, log_path: Path, output: ConsoleOutput) -> None:
+    log = None
+    try:
+        try:
+            log = log_path.open("w", encoding="utf-8", buffering=1)
+        except OSError as error:
+            output.emit(f"[workers] Could not open {log_path}: {error}", level="warning")
+
+        for line in proc.stderr:
+            if log is not None:
+                try:
+                    log.write(line)
+                except OSError as error:
+                    output.emit(f"[workers] Could not write {log_path}: {error}", level="warning")
+                    log.close()
+                    log = None
+
+            # The factory can report failed worker launches without exiting.
+            if line.strip():
+                output.emit(f"[workers] vine_factory: {line.rstrip()}")
+    finally:
+        if log is not None:
+            log.close()
 
 
 def _terminate_failed_factory(proc, factory_pgid: Optional[int]) -> bool:
@@ -956,7 +989,7 @@ def _terminate_failed_factory(proc, factory_pgid: Optional[int]) -> bool:
         cleanup = CleanupManager()
         if factory_pgid is not None:
             if factory_pgid == os.getpgrp():
-                print(
+                current_output().emit(
                     "[workers] Refusing failed-factory group cleanup because "
                     "it matches the Floability process group."
                 )
@@ -968,7 +1001,7 @@ def _terminate_failed_factory(proc, factory_pgid: Optional[int]) -> bool:
     except ProcessLookupError:
         return True
     except Exception as error:
-        print(f"[workers] Warning: could not stop failed factory launch: {error}")
+        current_output().emit(f"[workers] Warning: could not stop failed factory launch: {error}")
         return False
 
 
@@ -983,13 +1016,13 @@ def _workers_metadata_file(instance_path: Path) -> Path:
 def _read_instance_metadata(instance_path: Path) -> Optional[Dict]:
     mf = _instance_metadata_file(instance_path)
     if not mf.exists():
-        print(f"[workers] Error: no metadata found at {mf}")
+        current_output().emit(f"[workers] Error: no metadata found at {mf}")
         return None
     try:
         with open(mf) as f:
             return json.load(f)
     except Exception as e:
-        print(f"[workers] Error reading metadata: {e}")
+        current_output().emit(f"[workers] Error reading metadata: {e}")
         return None
 
 
@@ -1011,7 +1044,7 @@ def _write_worker_metadata(instance_path: Path, worker_data: Dict) -> bool:
         temporary_path = None
         return True
     except Exception as e:
-        print(f"[workers] Warning: could not write worker metadata: {e}")
+        current_output().emit(f"[workers] Warning: could not write worker metadata: {e}")
         return False
     finally:
         if temporary_path:
@@ -1029,5 +1062,5 @@ def _read_worker_metadata(instance_path: Path) -> Optional[Dict]:
         with open(mf) as f:
             return json.load(f)
     except Exception as e:
-        print(f"[workers] Warning: could not read worker metadata: {e}")
+        current_output().emit(f"[workers] Warning: could not read worker metadata: {e}")
         return None

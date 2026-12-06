@@ -30,6 +30,7 @@ from ..backpack_manager import (
     resolve_backpack_args,
     sync_workflow_to_backpack,
 )
+from ..backpack_source import resolve_backpack_source
 from ..instance_manager import (
     create_instance_structure,
     create_latest_symlink,
@@ -57,6 +58,13 @@ from ..instance_metadata import (
     update_instance_metadata,
 )
 from ..data.data_handler import execute_default_data_operation
+from ..output import (
+    ConsoleOutput,
+    current_output,
+    emit_failure_log,
+    reset_output,
+    set_output,
+)
 
 # -----------------------------------------------------------------------------
 # Data Classes
@@ -76,6 +84,7 @@ class InstanceContext:
     copied_workflow_paths: tuple[Path, ...] = field(default_factory=tuple)
     lock_acquired: bool = False
     is_new: bool = True
+    output: ConsoleOutput = field(default_factory=ConsoleOutput)
 
 
 @dataclass
@@ -102,6 +111,9 @@ def run_workflow(
     ctx: InstanceContext | None = None
     perf: PerformanceTracker | None = None
     workflow_started = False
+    output = ConsoleOutput(verbose=getattr(args, "workflow_verbose", False))
+    output_token = set_output(output)
+
     try:
         # Resolve the instance source before choosing the effective base. An
         # existing instance with no explicit --base-dir belongs to its parent,
@@ -133,10 +145,15 @@ def run_workflow(
             ctx = _prepare_existing_instance(args, mode)
             _restore_existing_manager_ports(args, ctx.metadata_file)
 
+        ctx.output = output
+        output.log_dir = ctx.paths.get("logs")
+
         # Workers may be started by a separate command and read their manager
         # name from run.json, so publish the effective identity before any
         # environment, catalog, factory, or workflow activity begins.
         _persist_run_identity(args, ctx)
+        if ctx.is_new:
+            output.emit(f"[backpack] Instance ready: {ctx.root}")
 
         # Initialize performance tracking
         perf = PerformanceTracker(
@@ -159,13 +176,18 @@ def run_workflow(
                 manager_name=args.manager_name,
             )
         except Exception as error:
-            print(f"[floability] Warning: could not record run history: {error}")
+            output.emit(
+                f"[floability] Warning: could not record run history: {error}",
+                level="warning",
+            )
 
         # Step 3: Materialize data
         _materialize_data(args, ctx, perf)
 
         # Step 4: Setup environment
+        output.emit("[environment] Preparing the workflow environment…")
         env_ctx = _setup_environment(args, ctx, perf)
+        output.emit("[environment] Environment ready.")
 
         # Step 5: Use the entrypoint selected before instance mutation.
         entrypoint_path = _prepared_entrypoint(ctx)
@@ -193,7 +215,12 @@ def run_workflow(
                 entrypoint_path,
             )
 
-        print("[floability] Exiting run.")
+        if execution_success and mode == "run":
+            output.emit("[floability] Interactive session ended.")
+        elif execution_success:
+            output.emit("[floability] Workflow completed successfully.")
+
+        output.emit("[floability] Exiting run.", level="debug")
         return 0 if execution_success else 1
 
     except KeyboardInterrupt:
@@ -224,12 +251,12 @@ def run_workflow(
             cleanup_manager.cleanup()
         return 128 + termination.signal_number
     except ValueError as e:
-        print(f"[floability] Error: {e}")
+        output.emit(f"[floability] Error: {e}", level="error")
         if ctx is not None:
             _cleanup_and_abort(cleanup_manager, ctx, error=str(e))
         return 1
     except WorkerStartupCleanupError as e:
-        print(f"[floability] Error: {e}")
+        output.emit(f"[floability] Error: {e}", level="error")
         if ctx is not None:
             _cleanup_and_abort(
                 cleanup_manager,
@@ -239,15 +266,17 @@ def run_workflow(
             )
         return 1
     except RuntimeError as e:
-        print(f"[floability] Error: {e}")
+        output.emit(f"[floability] Error: {e}", level="error")
         if ctx is not None:
             _cleanup_and_abort(cleanup_manager, ctx, error=str(e))
         return 1
     except Exception as e:
-        print(f"[floability] Unexpected error: {e}")
+        output.emit(f"[floability] Unexpected error: {e}", level="error")
         if ctx is not None:
             _cleanup_and_abort(cleanup_manager, ctx, error=str(e))
         raise
+    finally:
+        reset_output(output_token)
 
 
 def execute_python_script(
@@ -257,6 +286,7 @@ def execute_python_script(
     working_dir=None,
     extra_env: dict = None,
     cleanup_manager: CleanupManager | None = None,
+    output: ConsoleOutput | None = None,
 ):
     """Execute a Python script, streaming stdout/stderr to both the terminal and a log file.
 
@@ -267,17 +297,18 @@ def execute_python_script(
       - logs/workflow.log inside the instance directory
 
     This differs from notebook execution, where outputs are embedded in the .ipynb
-    cell outputs and nbconvert's own messages go to logs/jupyterlab.stdout.
+    cell outputs and nbconvert's own messages go to logs/notebook-execution.log.
     """
+    output = output or ConsoleOutput()
     script_abs_path = os.path.abspath(script_path)
     script_name = os.path.basename(script_abs_path)
 
     exec_dir = working_dir if working_dir else os.path.dirname(script_abs_path)
 
-    print(f"[floability] Executing Python script: {script_name}")
-    print(f"[floability] Working directory: {exec_dir}")
+    output.emit(f"[workflow] Executing Python script '{script_name}'…")
+    output.emit(f"[floability] Working directory: {exec_dir}", level="debug")
     log_file = os.path.join(run_dir, "workflow.log")
-    print(f"[floability] Output log: {log_file}")
+    output.emit(f"[floability] Output log: {log_file}")
 
     if conda_env_dir:
         python_path = os.path.join(conda_env_dir, "bin", "python")
@@ -294,7 +325,7 @@ def execute_python_script(
         cmd = ["python", "-u", script_name]
         displayed_command = " ".join(cmd)
 
-    print(f"[floability] Running: {displayed_command}")
+    output.emit(f"[floability] Running: {displayed_command}", level="debug")
 
     original_dir = os.getcwd()
     returncode = 1
@@ -318,8 +349,7 @@ def execute_python_script(
 
             # Tee: write each line to both the log and the terminal live
             for line in proc.stdout:
-                sys.stdout.write(line)
-                sys.stdout.flush()
+                output.emit(line, end="")
                 log.write(line)
                 log.flush()
 
@@ -327,14 +357,16 @@ def execute_python_script(
             returncode = proc.returncode
 
         if returncode == 0:
-            print("[floability] Script completed successfully (exit 0)")
+            output.emit("[floability] Script completed successfully (exit 0)")
         else:
-            print(f"[floability] Script exited with code {returncode}")
-        print(f"[floability] Full output saved to: {log_file}")
+            output.emit(
+                f"[floability] Script exited with code {returncode}", level="error"
+            )
+        output.emit(f"[floability] Full output saved to: {log_file}", level="debug")
 
     except Exception as e:
-        print(f"[floability] Error executing Python script: {e}")
-        print(f"[floability] Check logs at {log_file}")
+        output.emit(f"[floability] Error executing Python script: {e}", level="error")
+        output.emit(f"[floability] Check logs at {log_file}")
     finally:
         os.chdir(original_dir)
 
@@ -348,16 +380,18 @@ def execute_shell_script(
     working_dir=None,
     extra_env: dict = None,
     cleanup_manager: CleanupManager | None = None,
+    output: ConsoleOutput | None = None,
 ):
     """Execute a shell entrypoint and stream its combined output to workflow.log."""
+    output = output or ConsoleOutput()
     script_abs_path = os.path.abspath(script_path)
     script_name = os.path.basename(script_abs_path)
     exec_dir = working_dir if working_dir else os.path.dirname(script_abs_path)
 
-    print(f"[floability] Executing shell script: {script_name}")
-    print(f"[floability] Working directory: {exec_dir}")
+    output.emit(f"[workflow] Executing shell script '{script_name}'…")
+    output.emit(f"[floability] Working directory: {exec_dir}", level="debug")
     log_file = os.path.join(run_dir, "workflow.log")
-    print(f"[floability] Output log: {log_file}")
+    output.emit(f"[floability] Output log: {log_file}")
 
     shell_path = "/bin/bash"
     if conda_env_dir:
@@ -374,7 +408,7 @@ def execute_shell_script(
         cmd = [shell_path, script_name]
         displayed_command = " ".join(cmd)
 
-    print(f"[floability] Running: {displayed_command}")
+    output.emit(f"[floability] Running: {displayed_command}", level="debug")
 
     original_dir = os.getcwd()
     returncode = 1
@@ -397,8 +431,7 @@ def execute_shell_script(
                 cleanup_manager.register_subprocess(proc)
 
             for line in proc.stdout:
-                sys.stdout.write(line)
-                sys.stdout.flush()
+                output.emit(line, end="")
                 log.write(line)
                 log.flush()
 
@@ -406,14 +439,16 @@ def execute_shell_script(
             returncode = proc.returncode
 
         if returncode == 0:
-            print("[floability] Shell script completed successfully (exit 0)")
+            output.emit("[floability] Shell script completed successfully (exit 0)")
         else:
-            print(f"[floability] Shell script exited with code {returncode}")
-        print(f"[floability] Full output saved to: {log_file}")
+            output.emit(
+                f"[floability] Shell script exited with code {returncode}", level="error"
+            )
+        output.emit(f"[floability] Full output saved to: {log_file}", level="debug")
 
     except Exception as e:
-        print(f"[floability] Error executing shell script: {e}")
-        print(f"[floability] Check logs at {log_file}")
+        output.emit(f"[floability] Error executing shell script: {e}", level="error")
+        output.emit(f"[floability] Check logs at {log_file}")
     finally:
         os.chdir(original_dir)
 
@@ -438,6 +473,10 @@ def _is_new_instance_required(args: argparse.Namespace) -> bool:
         raise ValueError("--backpack and --instance cannot be used together.")
 
     if getattr(args, "instance", None):
+        if getattr(args, "clone_to", None) is not None:
+            raise ValueError("--clone-to cannot be used with --instance.")
+        if getattr(args, "force_checkout", False):
+            raise ValueError("--force-checkout cannot be used with --instance.")
         resolved = resolve_instance(args.instance)
         if not resolved:
             raise ValueError(f"Instance reference not found: {args.instance}")
@@ -456,6 +495,13 @@ def _prepare_new_instance(args: argparse.Namespace, mode: str) -> InstanceContex
         RuntimeError: If instance creation fails.
     """
 
+    args.backpack = resolve_backpack_source(
+        getattr(args, "backpack", None),
+        base_dir=getattr(args, "base_dir", None),
+        clone_to=getattr(args, "clone_to", None),
+        force_checkout=getattr(args, "force_checkout", False),
+        mode=mode,
+    )
     resolve_backpack_args(args)
 
     backpack_root = _source_backpack_root(args)
@@ -472,7 +518,7 @@ def _prepare_new_instance(args: argparse.Namespace, mode: str) -> InstanceContex
         backpack_root / "workflow"
     )
 
-    print("[floability] Preparing new instance from backpack")
+    current_output().emit(f"[backpack] Preparing '{backpack_root.name}'…")
 
     _normalize_base_and_cache_directories(args)
 
@@ -503,7 +549,7 @@ def _prepare_new_instance(args: argparse.Namespace, mode: str) -> InstanceContex
         try:
             record_initial_metadata(args, instance_paths, mode=mode)
         except Exception as e:
-            print(f"[floability] Warning: Could not create metadata: {e}")
+            current_output().emit(f"[floability] Warning: Could not create metadata: {e}")
 
         # Setup workflow directory
         workflow_dir = instance_paths["workflow"]
@@ -518,7 +564,7 @@ def _prepare_new_instance(args: argparse.Namespace, mode: str) -> InstanceContex
                 copied_paths=copied_workflow_paths,
             )
         else:
-            print(
+            current_output().emit(
                 "[floability] No backpack specified; created empty workflow "
                 f"directory at {workflow_dir}"
             )
@@ -573,7 +619,7 @@ def _finalize_preparation_exception(
             state=state,
         )
     except Exception as metadata_error:
-        print(
+        current_output().emit(
             "[floability] Warning: could not finalize interrupted instance "
             f"preparation: {metadata_error}"
         )
@@ -590,7 +636,7 @@ def _finalize_preparation_exception(
             state="cleanup_incomplete",
         )
     except Exception as metadata_error:
-        print(
+        current_output().emit(
             "[floability] Warning: could not record incomplete instance "
             f"preparation: {metadata_error}"
         )
@@ -599,7 +645,7 @@ def _finalize_preparation_exception(
         error=incomplete_error,
         owned_processes_stopped=True,
     ):
-        print(
+        current_output().emit(
             "[floability] Warning: could not preserve incomplete instance "
             "preparation ownership."
         )
@@ -621,7 +667,7 @@ def _normalize_base_and_cache_directories(args: argparse.Namespace) -> None:
         try:
             cache_base_dir.mkdir(parents=True, exist_ok=True)
         except Exception:
-            print(
+            current_output().emit(
                 f"[floability] Warning: Could not create specified data cache directory: {cache_base_dir}."
             )
     else:
@@ -629,7 +675,7 @@ def _normalize_base_and_cache_directories(args: argparse.Namespace) -> None:
         try:
             cache_base_dir.mkdir(parents=True, exist_ok=True)
         except Exception:
-            print(
+            current_output().emit(
                 f"[floability] Warning: Could not create default data cache directory: {cache_base_dir}."
             )
     args.cache_base_dir = str(cache_base_dir)
@@ -684,7 +730,7 @@ def _prepare_existing_instance(
     if not acquire_instance_lock(instance_root):
         raise RuntimeError("Failed to acquire instance run lock.")
     try:
-        print(f"[floability] Running on existing instance: {instance_root}")
+        current_output().emit(f"[backpack] Reusing instance: {instance_root}")
 
         create_latest_symlink(str(instance_root.parent), str(instance_root))
 
@@ -786,9 +832,11 @@ def _register_new_instance(instance_root: Path, manager_name: str) -> None:
             manager_name,
             base_dir=instance_root.parent,
         )
-        print(f"[floability] Registered instance short name: {short_name}")
+        current_output().emit(
+            f"[floability] Registered instance short name: {short_name}", level="debug"
+        )
     except Exception as e:
-        print(f"[floability] Warning: could not register instance short name: {e}")
+        current_output().emit(f"[floability] Warning: could not register instance short name: {e}")
 
 
 def _materialize_data(
@@ -801,10 +849,13 @@ def _materialize_data(
     Raises:
         RuntimeError: If data materialization fails and should abort.
     """
-    if not ctx.is_new or not getattr(args, "data_spec", None):
+    if not ctx.is_new:
+        ctx.output.emit("[data] Data setup skipped: reusing the existing instance.")
+        return
+    if not getattr(args, "data_spec", None):
+        ctx.output.emit("[data] Data setup skipped: no data specification.")
         return
 
-    print("[floability] data materialization")
     perf_enabled = perf.enabled
 
     if perf_enabled:
@@ -820,7 +871,7 @@ def _materialize_data(
     success = execute_default_data_operation(
         data_spec=args.data_spec,
         backpack_root=backpack_root_for_sources,
-        verbose=True,
+        verbose=ctx.output.verbose,
         force=False,
         data_profile=getattr(args, "data_profile", None),
         data_cache_mode=getattr(args, "data_cache_mode", "symlink"),
@@ -838,7 +889,10 @@ def _materialize_data(
         try:
             add_data_cache_dirs(ctx.metadata_file, cache_dirs)
         except Exception as e:
-            print(f"[floability] Warning: could not record data cache dirs: {e}")
+            ctx.output.emit(
+                f"[floability] Warning: could not record data cache dirs: {e}",
+                level="warning",
+            )
 
     if perf_enabled:
         perf.end_timer(
@@ -850,9 +904,11 @@ def _materialize_data(
         )
 
     if not success:
-        print("[floability] WARNING: Data operation failed.")
         if not getattr(args, "continue_on_data_failure", False):
             raise RuntimeError("Data materialization failed.")
+        ctx.output.emit(
+            "[data] Data operation failed; continuing as requested.", level="warning"
+        )
 
 
 def _setup_environment(
@@ -882,7 +938,6 @@ def _setup_environment(
             "Use --environment to specify a path to environment.yml."
         )
 
-    print("[floability] environment setup (manager & worker)")
     setup_result = setup_manager_and_worker_envs(
         environment_spec=env_spec,
         worker_environment_spec=getattr(args, "worker_environment", None),
@@ -909,7 +964,7 @@ def _setup_environment(
     )
     instance_env = _build_instance_env(args, ctx, env_dir)
 
-    _display_env_info(env_dir, instance_env)
+    _display_env_info(env_dir, instance_env, ctx.output)
 
     return EnvironmentContext(
         env_dir=env_dir,
@@ -958,11 +1013,9 @@ def _start_workers(
         Factory process if started, None otherwise.
     """
     if getattr(args, "no_worker", False):
-        print("[floability] Workers disabled by --no-worker")
+        ctx.output.emit("[floability] Workers disabled by --no-worker")
         return None
 
-    print("[floability] worker factory startup")
-    
     factory_proc = start_workers_for_instance(
         instance_path=ctx.root,
         cli_args=args,
@@ -1028,7 +1081,7 @@ def _resolve_entrypoint(
         ctx.workflow_dir,
         mode,
     )
-    print(message)
+    current_output().emit(message)
     return str(entrypoint)
 
 
@@ -1137,7 +1190,7 @@ def _prepared_entrypoint(ctx: InstanceContext) -> str:
             f"Preflight-selected entrypoint is missing from the instance: {entrypoint}"
         )
     if ctx.entrypoint_message:
-        print(ctx.entrypoint_message)
+        ctx.output.emit(ctx.entrypoint_message)
     return str(entrypoint)
 
 
@@ -1154,7 +1207,7 @@ def _run_interactive(
     interrupted = False
     session_success = False
     session_error = "Interactive session ended before JupyterLab completed."
-    print("[floability] JupyterLab startup")
+    ctx.output.emit("[workflow] Starting JupyterLab…")
     # JupyterLab can only open a notebook at startup; pass None for .py entrypoints
     # so it launches in the workflow directory without trying to open the script.
     nb_for_jupyter = (
@@ -1163,9 +1216,11 @@ def _run_interactive(
         else None
     )
     if entrypoint_path and not nb_for_jupyter:
-        print(f"[floability] Script entrypoint detected ({Path(entrypoint_path).name}); "
-              "JupyterLab will open in the workflow directory — run the script manually "
-              "or use 'floability execute'.")
+        ctx.output.emit(
+            f"[floability] Script entrypoint detected ({Path(entrypoint_path).name}); "
+            "JupyterLab will open in the workflow directory — run the script manually "
+            "or use 'floability execute'."
+        )
     jupyter_proc = start_jupyterlab(
         notebook_path=nb_for_jupyter,
         port=getattr(args, "jupyter_port", 8888),
@@ -1196,16 +1251,21 @@ def _run_interactive(
             # Jupyter owns the interactive session outcome. Check it first so
             # simultaneous observed exits are not misreported as factory-first.
             if jupyter_status is not None:
-                print(
+                ctx.output.emit(
                     "[floability] JupyterLab ended with status "
-                    f"{jupyter_status}."
+                    f"{jupyter_status}.",
+                    level="error" if jupyter_status else "info",
                 )
                 if factory_status is not None:
-                    print(
+                    ctx.output.emit(
                         "[floability] Worker factory also ended with status "
                         f"{factory_status}."
                     )
                 session_success = jupyter_status == 0
+                jupyter_log = ctx.paths["logs"] / "jupyterlab.stdout"
+                if not session_success and jupyter_log.is_file():
+                    emit_failure_log(jupyter_log, redact_tokens=True)
+
                 session_error = (
                     None
                     if session_success
@@ -1218,7 +1278,7 @@ def _run_interactive(
                     "Worker factory exited before JupyterLab with status "
                     f"{factory_status}."
                 )
-                print(f"[floability] {session_error}")
+                ctx.output.emit(f"[floability] {session_error}", level="error")
                 break
     except (KeyboardInterrupt, TerminationRequested):
         interrupted = True
@@ -1259,7 +1319,6 @@ def _execute_batch(
 
     # Selected .py entrypoint from the workflow directory
     if entrypoint_path and entrypoint_path.endswith(".py"):
-        print("[floability] Python script execution (auto-detected .py entrypoint)")
         execution_success = execute_python_script(
             script_path=entrypoint_path,
             run_dir=str(ctx.paths["logs"]),
@@ -1267,9 +1326,9 @@ def _execute_batch(
             working_dir=str(ctx.workflow_dir),
             extra_env=env_ctx.instance_env,
             cleanup_manager=cleanup_manager,
+            output=ctx.output,
         )
     elif entrypoint_path and entrypoint_path.endswith(".sh"):
-        print("[floability] Shell script execution")
         execution_success = execute_shell_script(
             script_path=entrypoint_path,
             run_dir=str(ctx.paths["logs"]),
@@ -1277,9 +1336,10 @@ def _execute_batch(
             working_dir=str(ctx.workflow_dir),
             extra_env=env_ctx.instance_env,
             cleanup_manager=cleanup_manager,
+            output=ctx.output,
         )
     elif entrypoint_path:
-        print("[floability] notebook execution")
+        ctx.output.emit(f"[workflow] Executing notebook '{Path(entrypoint_path).name}'…")
         if perf.enabled:
             perf.start_timer("notebook_execute_time")
         execution_success = execute_notebook(
@@ -1310,7 +1370,9 @@ def _execute_batch(
     )
 
     if not execution_success:
-        print("[floability] Workflow entrypoint execution failed.")
+        ctx.output.emit(
+            "[floability] Workflow entrypoint execution failed.", level="error"
+        )
 
     return execution_success and cleanup_succeeded
 
@@ -1329,8 +1391,10 @@ def _sync_workflow_if_needed(args: argparse.Namespace, ctx: InstanceContext) -> 
             copied_paths=ctx.copied_workflow_paths,
             extra_paths=getattr(args, "sync_path", None),
             metadata_dir=ctx.paths["metadata"],
-            verbose=True,
+            verbose=ctx.output.verbose,
         )
+    elif getattr(args, "no_update_backpack", False):
+        ctx.output.emit("[floability] Backpack sync skipped (--no-update-backpack).")
 
 
 def _finalize_run(
@@ -1351,7 +1415,6 @@ def _finalize_run(
     if perf is not None and perf.enabled:
         perf.end_timer("total_run_time", "Total run time")
         perf.save_report()
-        print(f"[floability] Performance report saved to {ctx.paths['metrics']}")
 
     final_success = success and cleanup_succeeded
     final_state = state
@@ -1372,7 +1435,7 @@ def _finalize_run(
             state=final_state,
         )
     except Exception as e:
-        print(f"[floability] Warning: Could not finalize metadata: {e}")
+        current_output().emit(f"[floability] Warning: Could not finalize metadata: {e}")
 
     if not ctx.lock_acquired:
         return
@@ -1383,13 +1446,13 @@ def _finalize_run(
             error=final_error,
             owned_processes_stopped=owned_processes_stopped,
         ):
-            print(
+            current_output().emit(
                 "[floability] Warning: could not record incomplete instance "
                 "cleanup ownership."
             )
         return
     if not release_instance_lock(ctx.root):
-        print("[floability] Warning: could not release the matching instance lock.")
+        current_output().emit("[floability] Warning: could not release the matching instance lock.")
 
 
 def _restore_existing_instance_environment(
@@ -1485,10 +1548,10 @@ def _restore_existing_instance_environment(
                 "Reusable instance has no prepared manager environment and no "
                 "rebuildable environment spec."
             )
-        print(f"[floability] Using saved environment artifacts: {env_dir}")
+        ctx.output.emit(f"[floability] Using saved environment artifacts: {env_dir}")
 
     instance_env = _build_instance_env(args, ctx, env_dir)
-    _display_env_info(env_dir, instance_env)
+    _display_env_info(env_dir, instance_env, ctx.output)
     return EnvironmentContext(
         env_dir=env_dir,
         worker_pack=worker_pack,
@@ -1602,30 +1665,28 @@ def _build_instance_env(
     return env
 
 
-def _display_env_info(env_dir: Optional[str], instance_env: dict) -> None:
+def _display_env_info(
+    env_dir: Optional[str], instance_env: dict, output: ConsoleOutput
+) -> None:
     """Display information about the active environment.
 
-    Runs a short Python snippet inside the selected Python environment to report
-    sys.prefix, sys.path, CONDA_PREFIX, and ndcctools version.  Also prints the
-    TaskVine manager identity from instance_env so it is easy to confirm which
-    manager the workflow will connect to.
+    Report the Python version and prefix from inside the selected environment,
+    along with the ndcctools version and TaskVine manager settings.
     """
     sep = "=" * 60
-    print(f"\n{sep}")
-    print("[floability] Instance Environment Info")
-    print(sep)
+    output.emit(f"\n{sep}")
+    output.emit("[floability] Instance Environment Info")
+    output.emit(sep)
 
     if not env_dir:
-        print("  Python env         : (none — using system Python)")
-        print(sep + "\n")
+        output.emit("  Python env         : (none — using system Python)")
+        output.emit(sep + "\n")
         return
 
     snippet = (
         "import sys, os, platform\n"
         "print('Python Version:', platform.python_version())\n"
-        "print('Python executable:', sys.executable)\n"
-        "print('sys.prefix  :', sys.prefix)\n"
-        "print('CONDA_PREFIX:', os.environ.get('CONDA_PREFIX', '(not set)'))\n"
+        "print('Python env prefix:', sys.prefix)\n"
         "print('VINE_MANAGER_NAME  :', os.environ.get('VINE_MANAGER_NAME', '(not set)'))\n"
         "print('VINE_MANAGER_PORTS :', os.environ.get('VINE_MANAGER_PORTS', '(not set)'))\n"
         "try:\n"
@@ -1649,13 +1710,17 @@ def _display_env_info(env_dir: Optional[str], instance_env: dict) -> None:
             timeout=30,
         )
         for line in result.stdout.strip().splitlines():
-            print(f"  {line}")
+            output.emit(f"  {line}")
         if result.returncode != 0 and result.stderr:
-            print(f"  [warn] {result.stderr.strip().splitlines()[-1]}")
+            output.emit(
+                f"  [warn] {result.stderr.strip().splitlines()[-1]}", level="warning"
+            )
     except Exception as e:
-        print(f"  [warn] Could not introspect Python environment: {e}")
+        output.emit(
+            f"  [warn] Could not introspect Python environment: {e}", level="warning"
+        )
 
-    print(sep + "\n")
+    output.emit(sep + "\n")
 
 
 def _finalize_interrupted_run(
@@ -1668,14 +1733,15 @@ def _finalize_interrupted_run(
     reason: str,
 ) -> None:
     """Finalize an accepted run after SIGINT or SIGTERM."""
-    print(f"[floability] {reason}. Cleaning up...")
+    ctx.output.emit(f"[floability] {reason}. Cleaning up...")
     try:
         cleanup_succeeded = cleanup_manager.cleanup()
     except Exception as cleanup_error:
         cleanup_succeeded = False
-        print(
+        ctx.output.emit(
             "[floability] Warning: cleanup after interruption failed: "
-            f"{cleanup_error}"
+            f"{cleanup_error}",
+            level="warning",
         )
 
     _finalize_run(
@@ -1690,22 +1756,25 @@ def _finalize_interrupted_run(
         state="interrupted",
     )
 
+    if cleanup_succeeded:
+        ctx.output.emit("[floability] Session stopped.")
+
 
 def _print_incomplete_cleanup_guidance(ctx: InstanceContext) -> None:
     """Tell the user how to inspect and retry process cleanup safely."""
-    print(
+    current_output().emit(
         "[floability] Error: cleanup is incomplete for instance "
         f"{ctx.root}."
     )
-    print(
+    current_output().emit(
         "[floability] Inspect ownership: "
         f"floability instance status {ctx.root}"
     )
-    print(
+    current_output().emit(
         "[floability] Retry process cleanup: "
         f"floability instance stop {ctx.root}"
     )
-    print(
+    current_output().emit(
         "[floability] 'tools clean --mode incomplete-only' is only for "
         "staged storage-deletion remnants; it does not stop processes."
     )
@@ -1723,7 +1792,7 @@ def _cleanup_and_abort(
     try:
         cleanup_succeeded = cleanup_manager.cleanup()
     except Exception as cleanup_error:
-        print(f"[floability] Warning: cleanup after failure was incomplete: {cleanup_error}")
+        current_output().emit(f"[floability] Warning: cleanup after failure was incomplete: {cleanup_error}")
 
     if cleanup_already_incomplete:
         cleanup_succeeded = False
@@ -1738,12 +1807,12 @@ def _cleanup_and_abort(
             state=final_state,
         )
     except Exception as metadata_error:
-        print(f"[floability] Warning: Could not finalize failed metadata: {metadata_error}")
+        current_output().emit(f"[floability] Warning: Could not finalize failed metadata: {metadata_error}")
     finally:
         if ctx.lock_acquired:
             if cleanup_succeeded:
                 if not release_instance_lock(ctx.root):
-                    print(
+                    current_output().emit(
                         "[floability] Warning: could not release the matching "
                         "instance lock."
                     )
@@ -1754,7 +1823,7 @@ def _cleanup_and_abort(
                     cleanup_manager.owned_processes_stopped
                 ),
             ):
-                print(
+                current_output().emit(
                     "[floability] Warning: could not record incomplete "
                     "instance cleanup ownership."
                 )

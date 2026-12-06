@@ -242,6 +242,7 @@ def test_unverified_worker_startup_cleanup_retains_instance_ownership(
 def test_run_workflow_finalizes_interruption_after_instance_acceptance(
     monkeypatch,
     tmp_path,
+    capsys,
     interruption,
     expected_status,
     expected_error,
@@ -298,6 +299,9 @@ def test_run_workflow_finalizes_interruption_after_instance_acceptance(
     assert status["error"] == expected_error
     assert cleanup.calls == 1
     assert instance_lock_manager.read_instance_lock(ctx.root) is None
+    output = capsys.readouterr().out
+    assert "Session stopped." in output
+    assert "Workflow completed successfully." not in output
 
 
 @pytest.mark.parametrize(
@@ -607,6 +611,7 @@ def test_execute_batch_dispatches_shell_entrypoint(monkeypatch, tmp_path):
             "working_dir": str(ctx.workflow_dir),
             "extra_env": {"SETTING": "yes"},
             "cleanup_manager": cleanup,
+            "output": ctx.output,
         }
     ]
 

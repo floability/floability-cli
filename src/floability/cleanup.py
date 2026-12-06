@@ -6,6 +6,8 @@ import shutil
 import signal
 import time
 
+from .output import current_output
+
 SIGINT_GRACE_SECONDS = 10
 SIGTERM_GRACE_SECONDS = 3
 SIGKILL_GRACE_SECONDS = 2
@@ -99,12 +101,12 @@ class CleanupManager:
         if self._cleanup_complete:
             return True
 
-        print(
-            "[cleanup] Sending SIGINT to all subprocesses so they can do "
-            "their own cleanup..."
-        )
-
         tracked_groups = set(self.process_groups.values())
+        if tracked_groups or self.verified_process_groups or self.verified_processes:
+            output = current_output()
+            output.emit("[cleanup] Stopping workflow processes…")
+            output.emit("[cleanup] Sending SIGINT to tracked subprocesses.", level="debug")
+
         remaining_groups = self._stop_process_groups(tracked_groups)
         remaining_verified_groups = self._stop_verified_process_groups(
             self.verified_process_groups
@@ -119,7 +121,7 @@ class CleanupManager:
         )
 
         for directory in self.directories:
-            print(f"[cleanup] Cleaning up directory: {directory}")
+            current_output().emit(f"[cleanup] Cleaning up directory: {directory}", level="debug")
             shutil.rmtree(directory, ignore_errors=True)
 
         callbacks_succeeded = self._run_cleanup_callbacks(
@@ -129,7 +131,7 @@ class CleanupManager:
 
         if remaining_groups:
             groups = ", ".join(str(pgid) for pgid in sorted(remaining_groups))
-            print(
+            current_output().emit(
                 "[cleanup] Warning: cleanup incomplete; process groups still "
                 f"alive: {groups}"
             )
@@ -138,7 +140,7 @@ class CleanupManager:
             groups = ", ".join(
                 str(pgid) for pgid in sorted(remaining_verified_groups)
             )
-            print(
+            current_output().emit(
                 "[cleanup] Warning: cleanup incomplete; verified process "
                 f"groups still alive or ownership became unverifiable: {groups}"
             )
@@ -147,13 +149,13 @@ class CleanupManager:
             processes = ", ".join(
                 str(pid) for pid in sorted(remaining_processes)
             )
-            print(
+            current_output().emit(
                 "[cleanup] Warning: cleanup incomplete; verified processes "
                 f"still alive or ownership became unverifiable: {processes}"
             )
 
         if not callbacks_succeeded:
-            print("[cleanup] Warning: cleanup state reconciliation incomplete.")
+            current_output().emit("[cleanup] Warning: cleanup state reconciliation incomplete.")
 
         if (
             remaining_groups
@@ -164,7 +166,7 @@ class CleanupManager:
             return False
 
         self._cleanup_complete = True
-        print("[cleanup] All subprocesses cleaned up.")
+        current_output().emit("[cleanup] All subprocesses cleaned up.")
         return True
 
     def _run_cleanup_callbacks(self, cleanup_succeeded):
@@ -175,7 +177,7 @@ class CleanupManager:
                     callbacks_succeeded = False
             except Exception as error:
                 callbacks_succeeded = False
-                print(
+                current_output().emit(
                     "[cleanup] Warning: cleanup state callback failed: "
                     f"{error}"
                 )
@@ -198,7 +200,7 @@ class CleanupManager:
                 groups = ", ".join(
                     str(pgid) for pgid in sorted(remaining_groups)
                 )
-                print(
+                current_output().emit(
                     f"[cleanup] Process groups {groups} still alive; "
                     f"sending {signal_name}"
                 )
@@ -231,7 +233,7 @@ class CleanupManager:
                 break
             if stage_number > 0:
                 pids = ", ".join(str(pid) for pid in sorted(remaining))
-                print(
+                current_output().emit(
                     f"[cleanup] Processes {pids} still alive; "
                     f"sending {signal_name}"
                 )
@@ -243,7 +245,7 @@ class CleanupManager:
                     continue
                 if state != "owned":
                     unsafe.add(pid)
-                    print(
+                    current_output().emit(
                         f"[cleanup] Refusing to signal pid={pid}: "
                         f"ownership is {state}."
                     )
@@ -278,7 +280,7 @@ class CleanupManager:
                 break
             if stage_number > 0:
                 groups = ", ".join(str(pgid) for pgid in sorted(remaining))
-                print(
+                current_output().emit(
                     f"[cleanup] Process groups {groups} still alive; "
                     f"sending {signal_name}"
                 )
@@ -290,7 +292,7 @@ class CleanupManager:
                     continue
                 if state != "owned":
                     unsafe.add(pgid)
-                    print(
+                    current_output().emit(
                         f"[cleanup] Refusing to signal pgid={pgid}: "
                         f"ownership is {state}."
                     )
@@ -315,7 +317,7 @@ class CleanupManager:
         try:
             return ownership_check()
         except Exception as error:
-            print(
+            current_output().emit(
                 "[cleanup] Warning: process ownership check failed: "
                 f"{error}"
             )
@@ -331,14 +333,14 @@ class CleanupManager:
                 # The caller's next verification records this as incomplete.
                 still_owned[pid] = ownership_check
                 continue
-            print(f"[cleanup] {signal_name} -> pid={pid}")
+            current_output().emit(f"[cleanup] {signal_name} -> pid={pid}", level="debug")
             try:
                 os.kill(pid, sig)
                 still_owned[pid] = ownership_check
             except ProcessLookupError:
                 pass
             except Exception as error:
-                print(
+                current_output().emit(
                     f"[cleanup] Warning: could not send {signal_name} to "
                     f"pid={pid}: {error}"
                 )
@@ -359,14 +361,14 @@ class CleanupManager:
             if state != "owned":
                 still_owned[pgid] = ownership_check
                 continue
-            print(f"[cleanup] {signal_name} -> pgid={pgid}")
+            current_output().emit(f"[cleanup] {signal_name} -> pgid={pgid}", level="debug")
             try:
                 os.killpg(pgid, sig)
                 still_owned[pgid] = ownership_check
             except ProcessLookupError:
                 pass
             except Exception as error:
-                print(
+                current_output().emit(
                     f"[cleanup] Warning: could not send {signal_name} to "
                     f"pgid={pgid}: {error}"
                 )
@@ -437,13 +439,13 @@ class CleanupManager:
         for pgid in sorted(process_groups):
             if not self._process_group_exists(pgid):
                 continue
-            print(f"[cleanup] {signal_name} -> pgid={pgid}")
+            current_output().emit(f"[cleanup] {signal_name} -> pgid={pgid}", level="debug")
             try:
                 os.killpg(pgid, sig)
             except ProcessLookupError:
                 pass
             except Exception as error:
-                print(
+                current_output().emit(
                     f"[cleanup] Warning: could not send {signal_name} to "
                     f"pgid={pgid}: {error}"
                 )
