@@ -1670,10 +1670,8 @@ def _display_env_info(
 ) -> None:
     """Display information about the active environment.
 
-    Runs a short Python snippet inside the selected Python environment to report
-    sys.prefix, sys.path, CONDA_PREFIX, and ndcctools version.  Also prints the
-    TaskVine manager identity from instance_env so it is easy to confirm which
-    manager the workflow will connect to.
+    Report the Python version and prefix from inside the selected environment,
+    along with the ndcctools version and TaskVine manager settings.
     """
     sep = "=" * 60
     output.emit(f"\n{sep}")
@@ -1688,9 +1686,7 @@ def _display_env_info(
     snippet = (
         "import sys, os, platform\n"
         "print('Python Version:', platform.python_version())\n"
-        "print('Python executable:', sys.executable)\n"
-        "print('sys.prefix  :', sys.prefix)\n"
-        "print('CONDA_PREFIX:', os.environ.get('CONDA_PREFIX', '(not set)'))\n"
+        "print('Python env prefix:', sys.prefix)\n"
         "print('VINE_MANAGER_NAME  :', os.environ.get('VINE_MANAGER_NAME', '(not set)'))\n"
         "print('VINE_MANAGER_PORTS :', os.environ.get('VINE_MANAGER_PORTS', '(not set)'))\n"
         "try:\n"
