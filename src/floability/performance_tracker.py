@@ -4,6 +4,8 @@ import json
 from pathlib import Path
 from datetime import datetime
 
+from .output import current_output
+
 
 class NullPerf:
     """No-op performance tracker. Used as a sentinel when no perf object is provided.
@@ -54,8 +56,7 @@ class PerformanceTracker:
             "report_time": timestamp,
         }
 
-        # Also print immediately for feedback
-        print(f"[floability-perf] {name}: {elapsed:.2f} seconds")
+        current_output().emit(f"[floability-perf] {name}: {elapsed:.2f} seconds", level="debug")
 
         return elapsed
 
@@ -78,9 +79,8 @@ class PerformanceTracker:
             "report_time": report_time,
         }
 
-        # Also print immediately for feedback
         unit_str = f" {unit}" if unit else ""
-        print(f"[floability-perf] {category}.{name}: {value}{unit_str}")
+        current_output().emit(f"[floability-perf] {category}.{name}: {value}{unit_str}", level="debug")
 
     def measure_file_size(self, path, name=None):
         """Measure the size of a file or directory"""
@@ -129,15 +129,13 @@ class PerformanceTracker:
         with open(report_file, "w") as f:
             json.dump(self.metrics, f, indent=2)
 
-        print(f"[floability-perf] Performance report saved to: {report_file}")
+        output = current_output()
+        output.emit(f"[floability-perf] Performance report saved to: {report_file}")
+        output.emit(f"[floability-perf] Total runtime: {total_runtime:.2f} seconds")
 
-        # Print summary
-        print("\n[floability-perf] PERFORMANCE SUMMARY:")
-        print(f"Total runtime: {total_runtime:.2f} seconds")
-
-        if "timers" in self.metrics:
-            print("\nTimers:")
+        if output.verbose and "timers" in self.metrics:
+            output.emit("\nTimers:", level="debug")
             for name, data in self.metrics["timers"].items():
-                print(f"  - {name}: {data['elapsed_seconds']:.2f} seconds")
+                output.emit(f"  - {name}: {data['elapsed_seconds']:.2f} seconds", level="debug")
 
         return report_file

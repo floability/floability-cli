@@ -48,6 +48,11 @@ floability run --instance <instance-name-or-path>
 
 **Core execution:**
 
+- `--verbose`: show extra setup details such as per-item cache decisions,
+  package-manager output, and worker launch commands. Normal output still shows
+  each major stage, the Site Configuration and Instance Environment Info
+  sections, warnings, and failure diagnostics. Full environment setup, worker,
+  and notebook execution logs are kept in the instance's `logs/` directory.
 - `--backpack SOURCE`: local directory, public HTTPS GitHub repository URL,
   or `hub:NAME` for a repository in the `floability-hub` organization.
   Mutually exclusive with `--instance`.

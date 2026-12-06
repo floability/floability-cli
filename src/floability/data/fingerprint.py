@@ -11,6 +11,8 @@ import hashlib
 from pathlib import Path
 from typing import Dict, Any, List, Tuple
 
+from ..output import current_output
+
 
 def compute_fingerprint(
     source_path: str,
@@ -48,11 +50,11 @@ def compute_fingerprint(
 
     if path.is_file():
         if verbose:
-            print(f"[fingerprint] Computing {mode} fingerprint for file: {path}")
+            current_output().emit(f"[fingerprint] Computing {mode} fingerprint for file: {path}")
         return _fingerprint_file(path, mode, sample_bytes, verbose)
     elif path.is_dir():
         if verbose:
-            print(f"[fingerprint] Computing {mode} fingerprint for directory: {path}")
+            current_output().emit(f"[fingerprint] Computing {mode} fingerprint for directory: {path}")
         return _fingerprint_directory(path, mode, sample_bytes, verbose)
     else:
         raise ValueError(f"Path is neither file nor directory: {source_path}")
@@ -111,9 +113,9 @@ def fs_fingerprint_file_meta(path: Path, verbose: bool = False) -> Dict[str, Any
     fingerprint = hashlib.sha256(record.encode("utf-8")).hexdigest()
 
     if verbose:
-        print(f"[fingerprint:meta] File: {path.name}")
-        print(f"[fingerprint:meta]   size={size}, mtime_ns={mtime_ns}")
-        print(f"[fingerprint:meta]   fingerprint={fingerprint[:16]}...")
+        current_output().emit(f"[fingerprint:meta] File: {path.name}")
+        current_output().emit(f"[fingerprint:meta]   size={size}, mtime_ns={mtime_ns}")
+        current_output().emit(f"[fingerprint:meta]   fingerprint={fingerprint[:16]}...")
 
     return {
         "fingerprint": fingerprint,
@@ -157,11 +159,11 @@ def fs_fingerprint_file_sample(
     fingerprint = hashlib.sha256(record.encode("utf-8")).hexdigest()
 
     if verbose:
-        print(f"[fingerprint:sample] File: {path.name}")
-        print(
+        current_output().emit(f"[fingerprint:sample] File: {path.name}")
+        current_output().emit(
             f"[fingerprint:sample]   size={size}, mtime_ns={mtime_ns}, sample={bytes_read}B"
         )
-        print(f"[fingerprint:sample]   fingerprint={fingerprint[:16]}...")
+        current_output().emit(f"[fingerprint:sample]   fingerprint={fingerprint[:16]}...")
 
     return {
         "fingerprint": fingerprint,
@@ -201,9 +203,9 @@ def fs_fingerprint_file_strict(path: Path, verbose: bool = False) -> Dict[str, A
     content_hash = h.hexdigest()
 
     if verbose:
-        print(f"[fingerprint:strict] File: {path.name}")
-        print(f"[fingerprint:strict]   size={size}, content_sha256={content_hash[:16]}...")
-        print(f"[fingerprint:strict]   fingerprint={content_hash[:16]}...")
+        current_output().emit(f"[fingerprint:strict] File: {path.name}")
+        current_output().emit(f"[fingerprint:strict]   size={size}, content_sha256={content_hash[:16]}...")
+        current_output().emit(f"[fingerprint:strict]   fingerprint={content_hash[:16]}...")
 
     return {
         "fingerprint": content_hash,
@@ -245,7 +247,7 @@ def _collect_directory_records(
             # Skip symlinks
             if filepath.is_symlink():
                 if verbose:
-                    print(f"[fingerprint] Skipping symlink: {filepath}")
+                    current_output().emit(f"[fingerprint] Skipping symlink: {filepath}")
                 continue
 
             # Get metadata
@@ -255,7 +257,7 @@ def _collect_directory_records(
                 mtime_ns = stat.st_mtime_ns
             except OSError as e:
                 if verbose:
-                    print(f"[fingerprint] Warning: Cannot stat {filepath}: {e}")
+                    current_output().emit(f"[fingerprint] Warning: Cannot stat {filepath}: {e}")
                 continue
 
             # Compute content hash if requested
@@ -278,7 +280,7 @@ def _collect_directory_records(
                     content_hash = h.hexdigest()
                 except OSError as e:
                     if verbose:
-                        print(f"[fingerprint] Warning: Cannot read {filepath}: {e}")
+                        current_output().emit(f"[fingerprint] Warning: Cannot read {filepath}: {e}")
                     continue
 
             # Relative path from root
@@ -287,7 +289,7 @@ def _collect_directory_records(
             file_count += 1
 
     if verbose:
-        print(f"[fingerprint] Collected {file_count} files from directory")
+        current_output().emit(f"[fingerprint] Collected {file_count} files from directory")
 
     # Sort by relative path for deterministic order
     records.sort(key=lambda x: x[0])
@@ -320,11 +322,11 @@ def fs_fingerprint_dir_meta(root: Path, verbose: bool = False) -> Dict[str, Any]
     file_count = len(records)
 
     if verbose:
-        print(f"[fingerprint:meta] Directory: {root.name}")
-        print(
+        current_output().emit(f"[fingerprint:meta] Directory: {root.name}")
+        current_output().emit(
             f"[fingerprint:meta]   files={file_count}, total_size={total_size}"
         )
-        print(f"[fingerprint:meta]   fingerprint={fingerprint[:16]}...")
+        current_output().emit(f"[fingerprint:meta]   fingerprint={fingerprint[:16]}...")
 
     return {
         "fingerprint": fingerprint,
@@ -364,14 +366,14 @@ def fs_fingerprint_dir_sample(
     file_count = len(records)
 
     if verbose:
-        print(f"[fingerprint:sample] Directory: {root.name}")
-        print(
+        current_output().emit(f"[fingerprint:sample] Directory: {root.name}")
+        current_output().emit(
             f"[fingerprint:sample]   files={file_count}, total_size={total_size}, sample={sample_bytes}B/file"
         )
-        print(f"[fingerprint:sample]   fingerprint={fingerprint[:16]}...")
+        current_output().emit(f"[fingerprint:sample]   fingerprint={fingerprint[:16]}...")
 
     if file_count > 1000:
-        print(
+        current_output().emit(
             f"[fingerprint:sample] Warning: Directory has {file_count} files, sampling may take time"
         )
 
@@ -414,14 +416,14 @@ def fs_fingerprint_dir_strict(root: Path, verbose: bool = False) -> Dict[str, An
     file_count = len(records)
 
     if verbose:
-        print(f"[fingerprint:strict] Directory: {root.name}")
-        print(
+        current_output().emit(f"[fingerprint:strict] Directory: {root.name}")
+        current_output().emit(
             f"[fingerprint:strict]   files={file_count}, total_size={total_size}"
         )
-        print(f"[fingerprint:strict]   fingerprint={fingerprint[:16]}...")
+        current_output().emit(f"[fingerprint:strict]   fingerprint={fingerprint[:16]}...")
 
     if total_size > 100 * 1024 * 1024:  # 100MB
-        print(
+        current_output().emit(
             f"[fingerprint:strict] Warning: Directory is {total_size / (1024*1024):.1f} MB, strict mode will read all content"
         )
 

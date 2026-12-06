@@ -28,6 +28,12 @@ def add_execution_args(parser: argparse.ArgumentParser) -> None:
         parser: ArgumentParser to add arguments to
     """
     parser.add_argument(
+        "--verbose",
+        dest="workflow_verbose",
+        action="store_true",
+        help="Show additional workflow setup and execution details.",
+    )
+    parser.add_argument(
         "--backpack",
         required=False,
         help="Backpack directory, HTTPS GitHub repository URL, or hub:NAME.",

@@ -11,6 +11,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory, mkdtemp
 
 from .utils import normalize_cli_base_dir
+from .output import current_output
 
 _GITHUB_URL = re.compile(
     r"https://github\.com/([a-z0-9][a-z0-9-]*)/([a-z0-9_.-]+)/?",
@@ -54,7 +55,7 @@ def resolve_backpack_source(
                 raise ValueError(
                     _checkout_choices(destination, url, mode, base_dir, clone_to)
                 )
-            print(f"[floability] Reusing backpack checkout: {destination}")
+            current_output().emit(f"[floability] Reusing backpack checkout: {destination}")
     except OSError as error:
         raise RuntimeError(
             f"Could not prepare backpack at {destination}: {error}"
@@ -107,7 +108,7 @@ def _ensure_checkout(destination: Path, url: str, *, force_checkout: bool) -> bo
         original_stat = destination.stat()
 
     destination.parent.mkdir(parents=True, exist_ok=True)
-    print(f"[floability] Cloning backpack {url} to {destination}")
+    current_output().emit(f"[floability] Cloning backpack {url} to {destination}")
 
     with TemporaryDirectory(
         prefix=".floability-clone-", dir=destination.parent
@@ -230,7 +231,7 @@ def _replace_checkout(checkout: Path, destination: Path) -> None:
             backup_dir.rmdir()
         raise
 
-    print(f"[floability] Previous backpack checkout saved at: {backup}")
+    current_output().emit(f"[floability] Previous backpack checkout saved at: {backup}")
     try:
         _publish_checkout(checkout, destination)
     except OSError as error:

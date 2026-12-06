@@ -14,6 +14,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Dict, Any, Optional, Tuple, List
 
+from ..output import current_output
+
 
 # ── URI helpers ───────────────────────────────────────────────────────────────
 
@@ -337,18 +339,18 @@ def xrootd_directory_download(
     objects = xrootd_list_objects(uri, recursive=True, fetch_checksums=False)
 
     if not objects:
-        print(f"[xrootd] Warning: No files found in {uri}")
+        current_output().emit(f"[xrootd] Warning: No files found in {uri}")
         return dest_path
 
     total = len(objects)
-    print(f"[xrootd] Found {total} files to download from {uri}")
+    current_output().emit(f"[xrootd] Found {total} files to download from {uri}")
 
     failed = []
     for idx, obj in enumerate(objects, 1):
         rel = obj["rel_path"]
         local_file = dest_path / rel
         if show_progress:
-            print(f"[xrootd] ({idx}/{total}) {rel}")
+            current_output().emit(f"[xrootd] ({idx}/{total}) {rel}")
         try:
             xrootd_file_download(
                 obj["uri"],
@@ -361,10 +363,10 @@ def xrootd_directory_download(
             )
         except Exception as e:
             failed.append((rel, str(e)))
-            print(f"[xrootd]   ERROR: {e}")
+            current_output().emit(f"[xrootd]   ERROR: {e}")
 
     if failed:
-        print(f"[xrootd] Warning: {len(failed)}/{total} files failed")
+        current_output().emit(f"[xrootd] Warning: {len(failed)}/{total} files failed")
 
     return dest_path
 

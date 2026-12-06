@@ -45,6 +45,7 @@ from .storage import ensure_filesystem_capacity
 
 
 from floability.performance_tracker import NullPerf as _NullPerf
+from floability.output import current_output
 
 
 @dataclass(frozen=True)
@@ -135,7 +136,7 @@ def execute_default_data_operation(
     """
     spec_path = Path(data_spec)
     if not spec_path.is_file():
-        print(f"[data] Spec file not found: {spec_path}")
+        current_output().emit(f"[data] Spec file not found: {spec_path}")
         return False
 
     try:
@@ -147,14 +148,13 @@ def execute_default_data_operation(
             op_label="default",
         )
     except ValueError as e:
-        print(f"[data] {e}")
+        current_output().emit(f"[data] {e}")
         return False
 
     policy = profile.get("policy", {})
     default_op = str(policy.get("run_operation", "fetch") or "fetch").strip().lower()
 
-    if verbose:
-        print(f"[data] Performing default operation '{default_op}'")
+    current_output().emit(f"[data] {default_op.capitalize()} profile '{profile_name}'.")
 
     if default_op == "check":
         return check_data_from_spec(
@@ -201,7 +201,7 @@ def execute_default_data_operation(
             cache_lookup_mode=cache_lookup_mode,
         )
     else:
-        print(f"[data] Unknown default operation '{default_op}' specified in policy.")
+        current_output().emit(f"[data] Unknown default operation '{default_op}' specified in policy.")
         return False
 
 
@@ -240,7 +240,7 @@ def check_data_from_spec(
     """
     spec_path = Path(data_spec)
     if not spec_path.is_file():
-        print(f"[data:check] Spec file not found: {spec_path}")
+        current_output().emit(f"[data:check] Spec file not found: {spec_path}")
         return False
 
     try:
@@ -252,18 +252,18 @@ def check_data_from_spec(
             op_label="check",
         )
     except ValueError as e:
-        print(f"[data:check] {e}")
+        current_output().emit(f"[data:check] {e}")
         return False
 
     items = profile.get("data", []) or []
     policy = profile.get("policy", {})
     tolerance = int(policy.get("size_tolerance_bytes", 0) or 0)
     if verbose:
-        print(
+        current_output().emit(
             f"[data:check] data_profile: {profile_name} (items={len(items)}, size_tolerance={tolerance})"
         )
         if data_cache_mode != "off":
-            print(f"[data:check] Checking cache status (mode={data_cache_mode})")
+            current_output().emit(f"[data:check] Checking cache status (mode={data_cache_mode})")
 
     normalized_items = items
 
@@ -332,7 +332,7 @@ def fetch_data_from_spec(
     """
     spec_path = Path(data_spec)
     if not spec_path.is_file():
-        print(f"[data:fetch] Spec file not found: {spec_path}")
+        current_output().emit(f"[data:fetch] Spec file not found: {spec_path}")
         return False
 
     # Infer backpack_root if not provided
@@ -353,16 +353,16 @@ def fetch_data_from_spec(
             op_label="fetch",
         )
     except ValueError as e:
-        print(f"[data:fetch] {e}")
+        current_output().emit(f"[data:fetch] {e}")
         return False
 
     items = profile.get("data", []) or []
     if verbose:
-        print(
+        current_output().emit(
             f"[data:fetch] data_profile '{profile_name}' items={len(items)} backpack_root={backpack_root}"
         )
         if data_cache_mode != "off":
-            print(
+            current_output().emit(
                 f"[data:fetch] data_cache_mode={data_cache_mode} force_data_cache={force_data_cache}"
             )
 
@@ -384,7 +384,7 @@ def fetch_data_from_spec(
     for idx, item in enumerate(normalized_items, start=1):
         item_name = item.get("name", "<unnamed>")
         if verbose:
-            print(f"[data:fetch] Fetching {idx}/{total}: {item_name} (force={force})")
+            current_output().emit(f"[data:fetch] Fetching {idx}/{total}: {item_name} (force={force})")
         perf.start_timer(f"data_fetch_{item_name}")
         result = _fetch_single_item(
             item,
@@ -411,22 +411,21 @@ def fetch_data_from_spec(
         # Verify the file actually exists after fetch attempt
         if not target_path.exists():
             failed_items.append(item_name)
-            print(
+            current_output().emit(
                 f"[data:fetch] FAILED to fetch '{item_name}' - target does not exist: {target_path}"
             )
         elif verbose:
-            print(f"[data:fetch] Finished {idx}/{total}: {item_name}")
+            current_output().emit(f"[data:fetch] Finished {idx}/{total}: {item_name}")
 
     if failed_items:
-        print(
+        current_output().emit(
             f"\n[data:fetch] ERROR: {len(failed_items)} of {total} items failed to fetch:"
         )
         for name in failed_items:
-            print(f"  - {name}")
+            current_output().emit(f"  - {name}")
         return False
 
-    if verbose:
-        print(f"[data:fetch] Completed successfully. All {total} items fetched.")
+    current_output().emit(f"[data:fetch] Ready: {total} item(s).")
     return True
 
 
@@ -468,7 +467,7 @@ def verify_data_from_spec(
     """
     spec_path = Path(data_spec)
     if not spec_path.is_file():
-        print(f"[data:verify] Spec file not found: {spec_path}")
+        current_output().emit(f"[data:verify] Spec file not found: {spec_path}")
         return False
 
     if backpack_root is None:
@@ -478,7 +477,7 @@ def verify_data_from_spec(
             backpack_root = spec_path.parent
     backpack_root = Path(backpack_root).resolve()
 
-    print(f"\n[data:verify] Using backpack_root: {backpack_root}\n")
+    current_output().emit(f"\n[data:verify] Using backpack_root: {backpack_root}\n", level="debug")
 
     try:
         profile_name, profile = load_and_validate_spec(
@@ -489,7 +488,7 @@ def verify_data_from_spec(
             op_label="verify",
         )
     except ValueError as e:
-        print(f"[data:verify] {e}")
+        current_output().emit(f"[data:verify] {e}")
         return False
 
     items = profile.get("data", []) or []
@@ -497,11 +496,11 @@ def verify_data_from_spec(
     tolerance = int(policy.get("size_tolerance_bytes", 0) or 0)
 
     if verbose:
-        print(
+        current_output().emit(
             f"[data:verify] data_profile '{profile_name}' items={len(items)} tolerance={tolerance} backpack_root={backpack_root}"
         )
         if data_cache_mode != "off":
-            print(
+            current_output().emit(
                 f"[data:verify] data_cache_mode={data_cache_mode} force_data_cache={force_data_cache}"
             )
 
@@ -522,7 +521,7 @@ def verify_data_from_spec(
     for idx, item in enumerate(normalized_items, start=1):
         name = item.get("name", "<unnamed>")
         if verbose:
-            print(f"[data:verify] Processing {idx}/{total}: {name} (force={force})")
+            current_output().emit(f"[data:verify] Processing {idx}/{total}: {name} (force={force})")
         # Ensure fetched (may skip if exists and not force)
         chosen_source = _fetch_single_item(
             item,
@@ -577,7 +576,7 @@ def verify_data_from_spec(
                 except Exception as e:
                     checksum_ok = False
                     if verbose:
-                        print(
+                        current_output().emit(
                             f"[data:verify] Error computing checksum for '{name}': {e}"
                         )
 
@@ -611,7 +610,7 @@ def verify_data_from_spec(
             }
         )
         if verbose:
-            print(
+            current_output().emit(
                 f"[data:verify] Finished {idx}/{total}: {name} exists={local_exists} size_ok={size_ok} checksum_ok={checksum_ok}"
             )
 
@@ -655,11 +654,11 @@ def load_and_validate_spec(
     # Normalize spec
     normalized = _normalize_data_profile(profile, backpack_root=backpack_root)
     if verbose:
-        print(f"[data:{op_label}] normalized data_profile:")
+        current_output().emit(f"[data:{op_label}] normalized data_profile:")
         try:
-            print(yaml.safe_dump(normalized, sort_keys=False))
+            current_output().emit(yaml.safe_dump(normalized, sort_keys=False))
         except Exception:
-            print(normalized)
+            current_output().emit(normalized)
 
     return profile_name, normalized
 
@@ -917,7 +916,7 @@ def _check_single_item(
             cache_valid = hit is not None
         except Exception as e:
             if verbose:
-                print(f"[data:check] Error checking cache for '{name}': {e}")
+                current_output().emit(f"[data:check] Error checking cache for '{name}': {e}")
             cache_exists = False
             cache_valid = False
 
@@ -1023,7 +1022,7 @@ def _copy_local_source_to_target(
     """
     if not src_path.exists():
         if verbose:
-            print(f"[data:fetch] Source missing (local): {src_path}")
+            current_output().emit(f"[data:fetch] Source missing (local): {src_path}")
         return False
 
     if src_path.is_file():
@@ -1059,26 +1058,26 @@ def _prepare_fetch_target(
         backpack_root=backpack_root,
     )
     if verbose:
-        print(f"[data:fetch] Target resolved for '{name}': {target_path}")
+        current_output().emit(f"[data:fetch] Target resolved for '{name}': {target_path}")
 
     target_path.parent.mkdir(parents=True, exist_ok=True)
 
     if target_path.exists() and not force:
         if verbose:
-            print(
+            current_output().emit(
                 f"[data:fetch] Skipping '{name}' because target already exists: {target_path}"
             )
         return target_path
 
     if (target_path.exists() or target_path.is_symlink()) and force:
         if verbose:
-            print(
+            current_output().emit(
                 f"[data:fetch] Preserving existing target for '{name}' until "
                 f"its replacement is ready: {target_path}"
             )
 
     if verbose:
-        print(f"[data:fetch] Ready target for '{name}': {target_path}")
+        current_output().emit(f"[data:fetch] Ready target for '{name}': {target_path}")
     return target_path
 
 
@@ -1105,7 +1104,7 @@ def _prepare_cache_context(
     )
 
     if verbose:
-        print(
+        current_output().emit(
             f"[cache] Context for '{name}': spec_key={spec_key[:16]}... source_key={source_key[:16] + '...' if source_key and len(source_key) > 16 else source_key}"
         )
 
@@ -1158,7 +1157,7 @@ def _validate_cache_dir(
     cached_fp = meta.get("source_fingerprint")
     if not cached_fp:
         if verbose:
-            print(f"[cache] Miss: no fingerprint stored in {candidate}")
+            current_output().emit(f"[cache] Miss: no fingerprint stored in {candidate}")
         return None
 
     source_path = Path(artifact_spec.get("source", ""))
@@ -1166,7 +1165,7 @@ def _validate_cache_dir(
         source_path = (backpack_root / source_path).resolve()
     if not source_path.exists():
         if verbose:
-            print(f"[cache] Miss: local source gone: {source_path}")
+            current_output().emit(f"[cache] Miss: local source gone: {source_path}")
         return None
 
     perf = perf or _NullPerf()
@@ -1181,11 +1180,11 @@ def _validate_cache_dir(
         )
         if current.get("fingerprint") != cached_fp:
             if verbose:
-                print(f"[cache] Miss: local source fingerprint changed")
+                current_output().emit(f"[cache] Miss: local source fingerprint changed")
             return None
     except Exception as e:
         if verbose:
-            print(f"[cache] Warning: fingerprint check failed: {e}")
+            current_output().emit(f"[cache] Warning: fingerprint check failed: {e}")
 
     return meta
 
@@ -1204,21 +1203,21 @@ def _validate_post_process_cache_result(
 
     if meta.get("status") != "complete" or not isinstance(result_meta, dict):
         if verbose:
-            print(f"[cache] Miss: incomplete post-process metadata in {cache_dir}")
+            current_output().emit(f"[cache] Miss: incomplete post-process metadata in {cache_dir}")
         return False
     if meta.get("artifact_spec") != artifact_spec:
         if verbose:
-            print(f"[cache] Miss: artifact metadata mismatch in {cache_dir}")
+            current_output().emit(f"[cache] Miss: artifact metadata mismatch in {cache_dir}")
         return False
     if meta.get("source_key") != cache_dir.name:
         if verbose:
-            print(f"[cache] Miss: source metadata mismatch in {cache_dir}")
+            current_output().emit(f"[cache] Miss: source metadata mismatch in {cache_dir}")
         return False
     if artifact_spec.get("post_process") != expected_identity:
         return False
     if result_meta.get("identity") != expected_identity:
         if verbose:
-            print(f"[cache] Miss: post-process identity mismatch in {cache_dir}")
+            current_output().emit(f"[cache] Miss: post-process identity mismatch in {cache_dir}")
         return False
     if result_meta.get("result_path") != "cached_data/result":
         return False
@@ -1228,7 +1227,7 @@ def _validate_post_process_cache_result(
     result_path = cache_dir / "cached_data" / "result"
     if result_path.is_symlink() or not result_path.is_dir():
         if verbose:
-            print(f"[cache] Miss: extracted result directory is missing in {cache_dir}")
+            current_output().emit(f"[cache] Miss: extracted result directory is missing in {cache_dir}")
         return False
 
     summary_fields = (
@@ -1241,7 +1240,7 @@ def _validate_post_process_cache_result(
         value = result_meta.get(field)
         if isinstance(value, bool) or not isinstance(value, int) or value < 0:
             if verbose:
-                print(f"[cache] Miss: invalid {field} metadata in {cache_dir}")
+                current_output().emit(f"[cache] Miss: invalid {field} metadata in {cache_dir}")
             return False
 
     limits = post_process_spec.get("limits") or {}
@@ -1251,14 +1250,14 @@ def _validate_post_process_cache_result(
         and result_meta["total_uncompressed_bytes"] > max_bytes
     ):
         if verbose:
-            print(f"[cache] Miss: cached result exceeds max_extracted_bytes")
+            current_output().emit(f"[cache] Miss: cached result exceeds max_extracted_bytes")
         return False
 
     max_entries = limits.get("max_entries")
     entry_count = result_meta["file_count"] + result_meta["directory_count"]
     if max_entries is not None and entry_count > max_entries:
         if verbose:
-            print(f"[cache] Miss: cached result exceeds max_entries")
+            current_output().emit(f"[cache] Miss: cached result exceeds max_entries")
         return False
 
     return True
@@ -1285,7 +1284,7 @@ def _find_cache_hit(
     if lookup_mode == "strict":
         if source_key is None:
             if verbose:
-                print(
+                current_output().emit(
                     f"[cache] Strict miss: source_key not available (metadata fetch failed)"
                 )
             return None
@@ -1299,14 +1298,14 @@ def _find_cache_hit(
             verbose=verbose,
         )
         if verbose:
-            print(f"[cache] Strict {'hit' if meta else 'miss'}: {cache_dir}")
+            current_output().emit(f"[cache] Strict {'hit' if meta else 'miss'}: {cache_dir}")
         return (cache_dir, meta) if meta else None
 
     # local mode: scan spec_key/*/ and take the first valid entry.
     artifact_dir = _get_cache_dir_parent(cache_base_dir, spec_key)
     if not artifact_dir.exists():
         if verbose:
-            print(f"[cache] Local miss: {artifact_dir} not found")
+            current_output().emit(f"[cache] Local miss: {artifact_dir} not found")
         return None
     for subdir in sorted(artifact_dir.iterdir()):
         if not subdir.is_dir():
@@ -1321,10 +1320,10 @@ def _find_cache_hit(
         )
         if meta:
             if verbose:
-                print(f"[cache] Local hit: {subdir}")
+                current_output().emit(f"[cache] Local hit: {subdir}")
             return (subdir, meta)
     if verbose:
-        print(f"[cache] Local miss: no valid entry under {artifact_dir}")
+        current_output().emit(f"[cache] Local miss: no valid entry under {artifact_dir}")
     return None
 
 
@@ -1369,17 +1368,18 @@ def _get_or_build_cache_entry(
 
     if lookup_result is not None:
         if verbose:
-            print(f"[data:fetch] Cache hit for '{name}'")
+            current_output().emit(f"[data:fetch] Cache hit for '{name}'")
         return lookup_result
 
     if verbose:
-        print(f"[data:fetch] Cache miss for '{name}' — building new entry")
+        current_output().emit(f"[data:fetch] Cache miss for '{name}' — building new entry")
 
     cache_dir = _get_cache_dir(cache_base_dir, spec_key, source_key)
 
     if not _acquire_cache_lock(cache_dir, timeout=300):
-        if verbose:
-            print(f"[data:fetch] Cache lock timeout for '{name}': {cache_dir}")
+        current_output().emit(
+            f"[data:fetch] Cache lock timeout for '{name}': {cache_dir}", level="warning"
+        )
         return None
 
     try:
@@ -1395,7 +1395,7 @@ def _get_or_build_cache_entry(
             )
             if locked_meta is not None:
                 if verbose:
-                    print(
+                    current_output().emit(
                         f"[data:fetch] Cache entry became available for "
                         f"'{name}' while waiting for its lock"
                     )
@@ -1440,7 +1440,7 @@ def _get_or_build_cache_entry(
             return None
 
         if verbose:
-            print(f"[data:fetch] Cache entry built for '{name}': {cache_dir}")
+            current_output().emit(f"[data:fetch] Cache entry built for '{name}': {cache_dir}")
         return (cache_dir, meta)
     finally:
         _release_cache_lock(cache_dir)
@@ -1459,7 +1459,7 @@ def _materialize_cache_entry_to_target(
     target_location = item.get("target_location") or item.get("target_path")
 
     if verbose:
-        print(
+        current_output().emit(
             f"[data:fetch] Materializing cached item for '{name}' using mode={data_cache_mode}"
         )
 
@@ -1479,11 +1479,11 @@ def _materialize_cache_entry_to_target(
 
     if verbose:
         if ok:
-            print(
+            current_output().emit(
                 f"[data:fetch] Cache materialization succeeded for '{name}': {target_path}"
             )
         else:
-            print(
+            current_output().emit(
                 f"[data:fetch] Cache materialization failed for '{name}': {target_path}"
             )
 
@@ -1504,7 +1504,7 @@ def _fetch_direct_to_target(
     stype = item.get("source_type")
 
     if verbose:
-        print(f"[data:fetch] Direct fetch path for '{name}' (source_type={stype})")
+        current_output().emit(f"[data:fetch] Direct fetch path for '{name}' (source_type={stype})")
 
     ensure_filesystem_capacity(
         target_path.parent,
@@ -1536,9 +1536,9 @@ def _fetch_direct_to_target(
 
     if verbose:
         if ok:
-            print(f"[data:fetch] Direct fetch succeeded for '{name}' -> {target_path}")
+            current_output().emit(f"[data:fetch] Direct fetch succeeded for '{name}' -> {target_path}")
         else:
-            print(f"[data:fetch] Direct fetch failed for '{name}'")
+            current_output().emit(f"[data:fetch] Direct fetch failed for '{name}'")
 
     return ok
 
@@ -1576,7 +1576,7 @@ def _fetch_unprocessed_to_target(
     except Exception as error:
         if isinstance(error, SourceAcquisitionError):
             raise
-        print(f"[data:fetch] Failed staging '{name}': {error}")
+        current_output().emit(f"[data:fetch] Failed staging '{name}': {error}")
         return False
     finally:
         if build_dir is not None:
@@ -1603,7 +1603,7 @@ def _fetch_post_processed_to_target(
 
     checksum = _extract_checksum_field(item)
     if checksum:
-        print(
+        current_output().emit(
             "[post-process] Warning: checksum validation is not currently "
             f"supported for post-processed data; the checksum for '{name}' "
             "will be ignored."
@@ -1625,13 +1625,14 @@ def _fetch_post_processed_to_target(
         )
         if archive_path is None:
             if verbose:
-                print(f"[post-process] All source downloads failed for '{name}'")
+                current_output().emit(f"[post-process] All source downloads failed for '{name}'")
             return False
         if not archive_path.is_file():
             raise ValueError(
                 f"Post-process source for '{name}' must resolve to one archive file"
             )
 
+        current_output().emit(f"[post-process] Extracting '{name}'…")
         summary = extract_archive(
             archive_path,
             result_dir,
@@ -1641,7 +1642,7 @@ def _fetch_post_processed_to_target(
         _publish_staged_result(result_dir, target_path, build_dir, force=force)
 
         if verbose:
-            print(
+            current_output().emit(
                 f"[post-process] Published '{name}' to {target_path} "
                 f"({summary.file_count} files, "
                 f"{summary.total_uncompressed_bytes} bytes)"
@@ -1767,7 +1768,7 @@ def _fetch_single_item(
         raise ValueError("target_prefix is required for _fetch_single_item")
 
     if verbose:
-        print(f"[data:fetch] Starting fetch for '{name}'")
+        current_output().emit(f"[data:fetch] Starting fetch for '{name}'")
 
     target_path = _prepare_fetch_target(
         item,
@@ -1779,7 +1780,7 @@ def _fetch_single_item(
 
     if target_path.exists() and not force:
         if verbose:
-            print(
+            current_output().emit(
                 f"[data:fetch] Fetch skipped for '{name}' because target already exists: {target_path}"
             )
         return None
@@ -1790,7 +1791,7 @@ def _fetch_single_item(
     for index, source_entry in enumerate(source_entries, start=1):
         source = str(source_entry.get("source", "") or "")
         if verbose and len(source_entries) > 1:
-            print(
+            current_output().emit(
                 f"[data:fetch] Preparing source {index}/{len(source_entries)} "
                 f"for '{name}': {source}"
             )
@@ -1854,11 +1855,11 @@ def _fetch_single_item(
                         if _out_cache_dirs is not None:
                             _out_cache_dirs.append(str(cache_dir))
                         if verbose:
-                            print(f"[data:fetch] Finished cached fetch for '{name}'")
+                            current_output().emit(f"[data:fetch] Finished cached fetch for '{name}'")
                         return item
 
                     if verbose:
-                        print(
+                        current_output().emit(
                             f"[data:fetch] Cache materialization failed for "
                             f"'{name}', falling back to direct fetch"
                         )
@@ -1873,7 +1874,7 @@ def _fetch_single_item(
                 verbose=verbose,
             ):
                 if verbose:
-                    print(f"[data:fetch] Finished direct fetch for '{name}'")
+                    current_output().emit(f"[data:fetch] Finished direct fetch for '{name}'")
                 return item
 
             return None
@@ -1881,11 +1882,11 @@ def _fetch_single_item(
             source_errors.append(f"{source or '<missing source>'}: {error}")
             continue
         except DataProcessingError as error:
-            print(f"[post-process] {error}")
+            current_output().emit(f"[post-process] {error}")
             return None
 
     details = "; ".join(source_errors) if source_errors else "no sources configured"
-    print(f"[data:fetch] Could not acquire a source for '{name}': {details}")
+    current_output().emit(f"[data:fetch] Could not acquire a source for '{name}': {details}")
     return None
 
 
@@ -1925,7 +1926,7 @@ def _attempt_fetch_source(
             if is_dir:
                 # Directory download - target_path is the destination directory
                 if verbose:
-                    print(f"[data:fetch] S3 directory download: {src} -> {target_path}")
+                    current_output().emit(f"[data:fetch] S3 directory download: {src} -> {target_path}")
                 s3_directory_download(
                     src,
                     dest_dir=str(target_path),
@@ -1935,7 +1936,7 @@ def _attempt_fetch_source(
             else:
                 # Single file download
                 if verbose:
-                    print(
+                    current_output().emit(
                         f"[data:fetch] S3 file download: {src} -> {target_path.parent}/{target_path.name}"
                     )
                 s3_file_download(
@@ -1957,7 +1958,7 @@ def _attempt_fetch_source(
 
             if is_dir:
                 if verbose:
-                    print(f"[data:fetch] XRootD directory download: {src} -> {target_path}")
+                    current_output().emit(f"[data:fetch] XRootD directory download: {src} -> {target_path}")
                 xrootd_directory_download(
                     src,
                     dest_dir=str(target_path),
@@ -1966,7 +1967,7 @@ def _attempt_fetch_source(
                 )
             else:
                 if verbose:
-                    print(f"[data:fetch] XRootD file download: {src} -> {target_path.parent}/{target_path.name}")
+                    current_output().emit(f"[data:fetch] XRootD file download: {src} -> {target_path.parent}/{target_path.name}")
                 xrootd_file_download(
                     src,
                     dest_dir=str(target_path.parent),
@@ -1991,7 +1992,7 @@ def _attempt_fetch_source(
             if is_dir:
                 # Directory download - target_path is the destination directory
                 if verbose:
-                    print(
+                    current_output().emit(
                         f"[data:fetch] Pelican directory download: {src} -> {target_path}"
                     )
                 pelican_directory_download(
@@ -2003,7 +2004,7 @@ def _attempt_fetch_source(
             else:
                 # Single file download
                 if verbose:
-                    print(
+                    current_output().emit(
                         f"[data:fetch] Pelican file download: {src} -> {target_path.parent}/{target_path.name}"
                     )
                 pelican_file_download(
@@ -2022,7 +2023,7 @@ def _attempt_fetch_source(
             )
     except Exception as e:
         if verbose:
-            print(f"[data:fetch] Error fetching {stype} source '{src}': {e}")
+            current_output().emit(f"[data:fetch] Error fetching {stype} source '{src}': {e}")
         return False
     return False
 
@@ -2626,7 +2627,7 @@ def _build_cache_entry(
     target_location = item.get("target_location") or item.get("target_path")
     if not target_location:
         if verbose:
-            print("[cache] ERROR: Missing target_location in item")
+            current_output().emit("[cache] ERROR: Missing target_location in item")
         return False
 
     if item.get("post_process"):
@@ -2647,8 +2648,8 @@ def _build_cache_entry(
     cache_file.parent.mkdir(parents=True, exist_ok=True)
 
     if verbose:
-        print(f"[cache] Building cache entry: {cache_dir}")
-        print(f"[cache] Downloading to: {cache_file}")
+        current_output().emit(f"[cache] Building cache entry: {cache_dir}")
+        current_output().emit(f"[cache] Downloading to: {cache_file}")
 
     try:
         if not _download_source_to_path(item, cache_file, backpack_root, verbose):
@@ -2678,7 +2679,7 @@ def _build_cache_entry(
                     )
             except Exception as e:
                 if verbose:
-                    print(f"[cache] Warning: Failed to compute source fingerprint: {e}")
+                    current_output().emit(f"[cache] Warning: Failed to compute source fingerprint: {e}")
 
         _write_cache_metadata(
             cache_dir,
@@ -2691,14 +2692,13 @@ def _build_cache_entry(
         )
 
         if verbose:
-            print(f"[cache] Cache entry built: source_key={source_key}")
+            current_output().emit(f"[cache] Cache entry built: source_key={source_key}")
         return True
 
     except SourceAcquisitionError:
         raise
     except Exception as e:
-        if verbose:
-            print(f"[cache] ERROR building cache entry: {e}")
+        current_output().emit(f"[cache] Error building cache entry for '{target_location}': {e}", level="warning")
         return False
 
 
@@ -2721,7 +2721,7 @@ def _build_post_processed_cache_entry(
 
     checksum = _extract_checksum_field(item)
     if checksum:
-        print(
+        current_output().emit(
             "[post-process] Warning: checksum validation is not currently "
             f"supported for post-processed data; the checksum for '{name}' "
             "will be ignored."
@@ -2740,7 +2740,7 @@ def _build_post_processed_cache_entry(
         )
         if archive_path is None:
             if verbose:
-                print(f"[cache] All source downloads failed for '{name}'")
+                current_output().emit(f"[cache] All source downloads failed for '{name}'")
             return False
         if not archive_path.is_file():
             raise ValueError(
@@ -2748,6 +2748,7 @@ def _build_post_processed_cache_entry(
             )
 
         result_dir = build_dir / "cached_data" / "result"
+        current_output().emit(f"[post-process] Extracting '{name}'…")
         summary = extract_archive(
             archive_path,
             result_dir,
@@ -2781,7 +2782,7 @@ def _build_post_processed_cache_entry(
         _publish_cache_build(build_dir, cache_dir)
 
         if verbose:
-            print(
+            current_output().emit(
                 f"[cache] Built extracted cache entry for '{name}' "
                 f"({summary.file_count} files, "
                 f"{summary.total_uncompressed_bytes} bytes)"
@@ -2833,7 +2834,7 @@ def _compute_local_source_fingerprint(
         return fingerprint
     except Exception as error:
         if verbose:
-            print(f"[cache] Warning: Failed to compute source fingerprint: {error}")
+            current_output().emit(f"[cache] Warning: Failed to compute source fingerprint: {error}")
         return None
 
 
@@ -2897,6 +2898,10 @@ def _download_source_to_path(
     stype = item.get("source_type")
     source = item.get("source")
 
+    name = item.get("name", "<unnamed>")
+    action = "Copying" if stype in ("fs", "backpack") else "Downloading"
+    current_output().emit(f"[data:fetch] {action} '{name}'…")
+
     try:
         if stype == "http":
             http_file_download(
@@ -2904,6 +2909,7 @@ def _download_source_to_path(
                 dest_dir=str(cache_file.parent),
                 filename=cache_file.name,
                 overwrite=True,
+                show_progress=verbose,
             )
             return cache_file.exists()
 
@@ -2936,6 +2942,7 @@ def _download_source_to_path(
                     dest_dir=str(cache_file.parent),
                     filename=cache_file.name,
                     overwrite=True,
+                    show_progress=verbose,
                 )
             return cache_file.exists()
 
@@ -2962,6 +2969,7 @@ def _download_source_to_path(
                     dest_dir=str(cache_file.parent),
                     filename=cache_file.name,
                     overwrite=True,
+                    show_progress=verbose,
                 )
             return cache_file.exists()
 
@@ -2994,6 +3002,7 @@ def _download_source_to_path(
                     dest_dir=str(cache_file.parent),
                     filename=cache_file.name,
                     overwrite=True,
+                    show_progress=verbose,
                 )
             return cache_file.exists()
 
@@ -3005,7 +3014,7 @@ def _download_source_to_path(
 
             if not p.exists():
                 if verbose:
-                    print(f"[cache] Source not found: {p}")
+                    current_output().emit(f"[cache] Source not found: {p}")
                 return False
 
             if p.is_file():
@@ -3023,13 +3032,11 @@ def _download_source_to_path(
 
         else:
             if verbose:
-                print(f"[cache] Unsupported source_type: {stype}")
+                current_output().emit(f"[cache] Unsupported source_type: {stype}")
             return False
 
     except Exception as e:
-        if verbose:
-            print(f"[cache] Download error: {e}")
-        return False
+        raise SourceAcquisitionError(f"{stype} download failed: {e}") from e
 
 
 def _materialize_from_cache(
@@ -3065,7 +3072,7 @@ def _materialize_from_cache(
     cached_data_dir = cache_dir / "cached_data"
     if not cached_data_dir.exists():
         if verbose:
-            print(f"[cache] Cannot materialize: cached_data/ directory missing")
+            current_output().emit(f"[cache] Cannot materialize: cached_data/ directory missing")
         return False
 
     # Determine exact cached target for this item.
@@ -3074,13 +3081,13 @@ def _materialize_from_cache(
         cached_target = cached_data_dir / "result"
         if cached_target.is_symlink() or not cached_target.is_dir():
             if verbose:
-                print("[cache] Cannot materialize: extracted result is missing")
+                current_output().emit("[cache] Cannot materialize: extracted result is missing")
             return False
     elif target_location:
         cached_target = cached_data_dir / target_location
         if not cached_target.exists():
             if verbose:
-                print(
+                current_output().emit(
                     f"[cache] Cannot materialize: cached target missing for '{target_location}'"
                 )
             return False
@@ -3090,19 +3097,19 @@ def _materialize_from_cache(
         items = list(cached_data_dir.iterdir())
         if len(items) == 0:
             if verbose:
-                print(f"[cache] Cannot materialize: cached_data/ is empty")
+                current_output().emit(f"[cache] Cannot materialize: cached_data/ is empty")
             return False
         if len(items) > 1:
             if verbose:
-                print(
+                current_output().emit(
                     "[cache] Cannot materialize without target_location: multiple top-level cached entries"
                 )
             return False
         cached_target = items[0]
 
     if verbose:
-        print(f"[cache] Materializing from {cached_target}")
-        print(f"[cache] Target path: {target_path}")
+        current_output().emit(f"[cache] Materializing from {cached_target}")
+        current_output().emit(f"[cache] Target path: {target_path}")
 
     try:
         # Ensure parent directory exists.
@@ -3118,17 +3125,17 @@ def _materialize_from_cache(
         if mode == "symlink":
             target_path.symlink_to(cached_target.resolve())
             if verbose:
-                print(f"[cache] Symlinked {target_path} -> {cached_target.resolve()}")
+                current_output().emit(f"[cache] Symlinked {target_path} -> {cached_target.resolve()}")
 
         elif mode == "hardlink":
             # Hard links apply to files. For directories, fall back to copy.
             if cached_target.is_file():
                 os.link(cached_target, target_path)
                 if verbose:
-                    print(f"[cache] Hard-linked {target_path} -> {cached_target}")
+                    current_output().emit(f"[cache] Hard-linked {target_path} -> {cached_target}")
             else:
                 if verbose:
-                    print(f"[cache] Hard link for directory, copying instead")
+                    current_output().emit(f"[cache] Hard link for directory, copying instead")
                 shutil.copytree(cached_target, target_path)
 
         elif mode == "copy":
@@ -3137,18 +3144,17 @@ def _materialize_from_cache(
             else:
                 shutil.copytree(cached_target, target_path)
             if verbose:
-                print(f"[cache] Copied {cached_target} -> {target_path}")
+                current_output().emit(f"[cache] Copied {cached_target} -> {target_path}")
 
         else:
             if verbose:
-                print(f"[cache] Unknown mode: {mode}")
+                current_output().emit(f"[cache] Unknown mode: {mode}")
             return False
 
         return True
 
     except Exception as e:
-        if verbose:
-            print(f"[cache] Error during materialization: {e}")
+        current_output().emit(f"[cache] Error during materialization: {e}", level="warning")
         return False
 
 
@@ -3196,7 +3202,17 @@ def _print_verify_summary(results: List[Dict[str, Any]]) -> bool:
     Returns:
         bool: True if all items passed verification, False otherwise.
     """
-    print("[data:verify] Summary:")
+    output = current_output()
+    total = len(results)
+    missing = sum(1 for r in results if not r.get("exists"))
+    size_fail = sum(1 for r in results if r.get("size_ok") is False)
+    checksum_fail = sum(1 for r in results if r.get("checksum_ok") is False)
+    success = missing == 0 and size_fail == 0 and checksum_fail == 0
+    if success and not output.verbose:
+        output.emit(f"[data:verify] All {total} items passed verification.")
+        return True
+
+    output.emit("[data:verify] Summary:")
     headers = [
         "name",
         "exists",
@@ -3215,49 +3231,42 @@ def _print_verify_summary(results: List[Dict[str, Any]]) -> bool:
     def fmt_row(r: Dict[str, Any]):
         return " ".join(str(r.get(h, "")).ljust(colw[h]) for h in headers)
 
-    print(fmt_row({h: h for h in headers}))
+    current_output().emit(fmt_row({h: h for h in headers}))
     for r in results:
-        print(fmt_row(r))
-    total = len(results)
-    missing = sum(1 for r in results if not r.get("exists"))
-    size_fail = sum(1 for r in results if r.get("size_ok") is False)
-    checksum_fail = sum(1 for r in results if r.get("checksum_ok") is False)
-    print(
+        current_output().emit(fmt_row(r))
+    current_output().emit(
         f"[data:verify] Items: {total}, missing: {missing}, size_fail: {size_fail}, checksum_fail: {checksum_fail}"
     )
 
-    # Determine success: no missing items, no size failures, no checksum failures
-    success = missing == 0 and size_fail == 0 and checksum_fail == 0
-
     if not success:
-        print(
+        current_output().emit(
             f"\n[data:verify] ERROR: Verification failed for {missing + size_fail + checksum_fail} items"
         )
         if missing > 0:
-            print(f"  - {missing} items are missing")
+            current_output().emit(f"  - {missing} items are missing")
         if size_fail > 0:
-            print(f"  - {size_fail} items have size mismatches")
+            current_output().emit(f"  - {size_fail} items have size mismatches")
         if checksum_fail > 0:
-            print(f"  - {checksum_fail} items have checksum mismatches")
+            current_output().emit(f"  - {checksum_fail} items have checksum mismatches")
     else:
-        print(f"[data:verify] SUCCESS: All {total} items passed verification")
+        current_output().emit(f"[data:verify] SUCCESS: All {total} items passed verification")
 
     return success
 
 
 def _print_verify_details(results: List[Dict[str, Any]]) -> None:
-    print("\n[data:verify] Detailed results:")
+    current_output().emit("\n[data:verify] Detailed results:")
     for r in results:
-        print(f"--- {r.get('name')} ---")
-        print(f"  target_path: {r.get('target_path')}")
-        print(f"  exists: {r.get('exists')} is_dir={r.get('is_dir')}")
-        print(
+        current_output().emit(f"--- {r.get('name')} ---")
+        current_output().emit(f"  target_path: {r.get('target_path')}")
+        current_output().emit(f"  exists: {r.get('exists')} is_dir={r.get('is_dir')}")
+        current_output().emit(
             f"  expected_size: {r.get('expected_size')} actual_size: {r.get('actual_size')} size_ok={r.get('size_ok')} note={r.get('size_note')}"
         )
-        print(
+        current_output().emit(
             f"  checksum_alg: {r.get('checksum_alg')} checksum_expected: {r.get('checksum_expected')} checksum_actual: {r.get('checksum_actual')} checksum_ok={r.get('checksum_ok')}"
         )
-    print("[data:verify] End of detailed report")
+    current_output().emit("[data:verify] End of detailed report")
 
 
 # todo: split print and check logic.
@@ -3274,7 +3283,16 @@ def _print_check_summary(
     Returns:
         bool: True if all items exist and match their expected size, False otherwise.
     """
-    print("[data:check] Summary:")
+    output = current_output()
+    total = len(results)
+    missing = sum(1 for r in results if not r.get("exists"))
+    size_fail = sum(1 for r in results if r.get("size_ok") is False)
+    success = missing == 0 and size_fail == 0
+    if success and not show_cache and not output.verbose:
+        output.emit(f"[data:check] All {total} items passed check.")
+        return True
+
+    output.emit("[data:check] Summary:")
     headers = [
         "name",
         "source_type",
@@ -3294,14 +3312,9 @@ def _print_check_summary(
     def fmt_row(r: Dict[str, Any]):
         return " ".join(str(r.get(h, "")).ljust(colw[h]) for h in headers)
 
-    print(fmt_row({h: h for h in headers}))
+    current_output().emit(fmt_row({h: h for h in headers}))
     for r in results:
-        print(fmt_row(r))
-
-    # Basic counts
-    total = len(results)
-    missing = sum(1 for r in results if not r.get("exists"))
-    size_fail = sum(1 for r in results if r.get("size_ok") is False)
+        current_output().emit(fmt_row(r))
 
     if show_cache:
         cached = sum(1 for r in results if r.get("cache_valid") is True)
@@ -3310,27 +3323,24 @@ def _print_check_summary(
             for r in results
             if r.get("cache_exists") is True and r.get("cache_valid") is False
         )
-        print(
+        current_output().emit(
             f"[data:check] Items: {total}, missing: {missing}, size_fail: {size_fail}, cached: {cached}, cache_invalid: {cache_invalid}"
         )
     else:
-        print(
+        current_output().emit(
             f"[data:check] Items: {total}, missing: {missing}, size_fail: {size_fail}"
         )
 
-    # Determine success: no missing items and no size failures
-    success = missing == 0 and size_fail == 0
-
     if not success:
-        print(f"\n[data:check] ERROR: Check failed for {missing + size_fail} items")
+        current_output().emit(f"\n[data:check] ERROR: Check failed for {missing + size_fail} items")
         if missing > 0:
-            print(f"  - {missing} items do not exist or cannot be accessed")
+            current_output().emit(f"  - {missing} items do not exist or cannot be accessed")
         if size_fail > 0:
-            print(f"  - {size_fail} items have size mismatches")
+            current_output().emit(f"  - {size_fail} items have size mismatches")
     else:
-        print(f"[data:check] SUCCESS: All {total} items passed check")
+        current_output().emit(f"[data:check] SUCCESS: All {total} items passed check")
         if show_cache:
-            print(f"[data:check] Cache status: {cached} items have valid cache entries")
+            current_output().emit(f"[data:check] Cache status: {cached} items have valid cache entries")
 
     return success
 
@@ -3338,22 +3348,22 @@ def _print_check_summary(
 def _print_detailed_results(
     results: List[Dict[str, Any]], show_cache: bool = False
 ) -> None:
-    print("\n[data:check] Detailed item metadata:")
+    current_output().emit("\n[data:check] Detailed item metadata:")
     for r in results:
-        print(f"--- {r.get('name')} ({r.get('source_type')}) ---")
-        print(f"  exists: {r.get('exists')}")
-        print(f"  target_path: {r.get('target_path')}")
-        print(f"  expected_size: {r.get('expected_size')}")
-        print(
+        current_output().emit(f"--- {r.get('name')} ({r.get('source_type')}) ---")
+        current_output().emit(f"  exists: {r.get('exists')}")
+        current_output().emit(f"  target_path: {r.get('target_path')}")
+        current_output().emit(f"  expected_size: {r.get('expected_size')}")
+        current_output().emit(
             f"  actual_size: {r.get('actual_size')} size_ok={r.get('size_ok')} note={r.get('size_note')}"
         )
 
         if show_cache:
-            print(
+            current_output().emit(
                 f"  cache_exists: {r.get('cache_exists')} cache_valid={r.get('cache_valid')}"
             )
             if r.get("cache_key"):
-                print(f"  cache_key: {r.get('cache_key')}")
+                current_output().emit(f"  cache_key: {r.get('cache_key')}")
 
         meta = r.get("meta", {})
         # Limit headers/raw to avoid huge dumps
@@ -3372,16 +3382,16 @@ def _print_detailed_results(
                     for k in list(interesting["headers"].keys())[:8]
                 }
             if interesting:
-                print(f"  raw: {interesting}")
+                current_output().emit(f"  raw: {interesting}")
         if r.get("multi_chain"):
-            print("  multi attempts:")
+            current_output().emit("  multi attempts:")
             for attempt in r["multi_chain"]:
                 a_name = (
                     attempt.get("name")
                     or attempt.get("raw", {}).get("final_url")
                     or "<source>"
                 )
-                print(
+                current_output().emit(
                     f"    - exists={attempt.get('exists')} size={attempt.get('size')} type={attempt.get('type')} name={attempt.get('name')}"
                 )
-    print("[data:check] End of detailed report")
+    current_output().emit("[data:check] End of detailed report")

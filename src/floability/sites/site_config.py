@@ -7,6 +7,8 @@ from __future__ import annotations
 from argparse import Namespace
 from collections.abc import Iterable
 
+from ..output import current_output
+
 from .base import BaseSite
 from .generic import GenericSite
 from .nd import NotreDameSite
@@ -33,12 +35,12 @@ def detect_site() -> BaseSite:
     for site in KNOWN_SITES:
         try:
             if site.detect():
-                print(f"[site_config] Detected site: {site.display_name}")
+                current_output().emit(f"[site_config] Detected site: {site.display_name}")
                 return site
         except Exception as exc:
-            print(f"[site_config] Warning: detection failed for {site.display_name}: {exc}")
+            current_output().emit(f"[site_config] Warning: detection failed for {site.display_name}: {exc}")
 
-    print("[site_config] No known site detected; using generic site settings.")
+    current_output().emit("[site_config] No known site detected; using generic site settings.")
     return GENERIC_SITE
 
 
@@ -86,22 +88,22 @@ def _print_site_config_summary(site: BaseSite, applied: list[str]) -> None:
     """Print a visible summary of detected site configuration."""
     hostname = _get_hostname()
 
-    print("=" * 60)
-    print("[site_config] Site Configuration")
-    print("=" * 60)
-    print(f"  Hostname      : {hostname}")
-    print(f"  Detected site : {site.display_name}")
+    current_output().emit("=" * 60)
+    current_output().emit("[site_config] Site Configuration")
+    current_output().emit("=" * 60)
+    current_output().emit(f"  Hostname      : {hostname}")
+    current_output().emit(f"  Detected site : {site.display_name}")
 
     if site.name == GENERIC_SITE.name:
-        print("  Site config   : no known site-specific config")
+        current_output().emit("  Site config   : no known site-specific config")
     elif site.defaults:
-        print("  Site config   : known site with special defaults")
+        current_output().emit("  Site config   : known site with special defaults")
     else:
-        print("  Site config   : known site, no defaults configured")
+        current_output().emit("  Site config   : known site, no defaults configured")
 
     if applied:
-        print(f"  Applied       : {', '.join(applied)}")
+        current_output().emit(f"  Applied       : {', '.join(applied)}")
     else:
-        print("  Applied       : none")
+        current_output().emit("  Applied       : none")
 
-    print("=" * 60)
+    current_output().emit("=" * 60)

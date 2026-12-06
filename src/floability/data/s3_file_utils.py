@@ -10,6 +10,8 @@ from typing import Dict, Any, Optional, Tuple
 import os
 import time
 
+from ..output import current_output
+
 
 def _env_aws_no_sign_request() -> bool:
     """
@@ -364,10 +366,10 @@ def s3_directory_download(
     objects = s3_list_objects(f"s3://{bucket}/{prefix}", recursive=True, anonymous=anonymous)
 
     if not objects:
-        print(f"Warning: No objects found in {uri}")
+        current_output().emit(f"Warning: No objects found in {uri}")
         return dest_dir_p
 
-    print(f"Found {len(objects)} objects to download from {uri}")
+    current_output().emit(f"Found {len(objects)} objects to download from {uri}")
 
     for obj in objects:
         obj_key = obj["key"]
@@ -396,7 +398,7 @@ def s3_directory_download(
                 anonymous=anonymous,
             )
         except Exception as e:
-            print(f"Warning: Failed to download {obj_key}: {e}")
+            current_output().emit(f"Warning: Failed to download {obj_key}: {e}")
 
     return dest_dir_p
 

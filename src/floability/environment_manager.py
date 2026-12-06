@@ -11,11 +11,14 @@ import tempfile
 import time
 from collections import deque
 from collections.abc import Iterator, Mapping
+from contextlib import ExitStack
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
 import yaml  # pyyaml needed
+
+from .output import current_output, emit_failure_log
 
 from .environment_toolchain import (
     EnvironmentPlan,
@@ -122,7 +125,8 @@ def setup_manager_and_worker_envs(
     # ── Manager environment ──────────────────────────────────────────────────
     manager_plan = resolve_environment_plan(environment_creator)
     print_environment_plan(manager_plan, environment_spec)
-    print("[floability] environment setup — warming cache from YAML spec.")
+    output = current_output()
+    output.emit("[floability] environment setup — warming cache from YAML spec.", level="debug")
     cache_info = ensure_shared_env(
         environment_spec,
         base_dir,
@@ -139,27 +143,28 @@ def setup_manager_and_worker_envs(
         instance_env_dir = Path(instance_root) / "current_conda_env"
         if _is_shared_env_valid(instance_env_dir):
             env_dir = str(instance_env_dir)
-            print(f"[floability] Reusing per-instance environment: {env_dir}")
+            output.emit("[environment] Reusing per-instance environment.")
         else:
             if instance_env_dir.exists():
-                print(
+                output.emit(
                     "[floability] Removing incomplete per-instance environment: "
-                    f"{instance_env_dir}"
+                    f"{instance_env_dir}",
+                    level="debug",
                 )
                 _make_dir_writable(str(instance_env_dir))
                 shutil.rmtree(instance_env_dir)
-            print("[floability] per-instance-env: extracting dedicated environment.")
+            output.emit("[environment] Extracting per-instance environment…")
             env_dir = extract_env_to_instance(manager_tar, instance_root, perf)
     else:
         env_dir = str(cache_info.shared_env_dir)
-        print(f"[floability] Using shared immutable environment: {env_dir}")
+        output.emit(f"[floability] Using shared immutable environment: {env_dir}", level="debug")
 
     # ── Worker environment ───────────────────────────────────────────────────
     if worker_environment_spec:
         worker_environment_spec = os.path.expanduser(worker_environment_spec)
         worker_plan = manager_plan
         print_environment_plan(worker_plan, worker_environment_spec)
-        print("[floability] worker environment — warming cache from YAML spec.")
+        output.emit("[environment] Preparing separate worker environment…")
         worker_cache = ensure_shared_env(
             worker_environment_spec,
             base_dir,
@@ -168,9 +173,10 @@ def setup_manager_and_worker_envs(
             perf=perf,
         )
         worker_tar = str(worker_cache.tar_path)
-        print(
+        output.emit(
             "[floability] Worker environment differs from manager. "
-            f"Worker pack: {worker_tar}"
+            f"Worker pack: {worker_tar}",
+            level="debug",
         )
     else:
         worker_plan = manager_plan
@@ -225,19 +231,23 @@ def ensure_shared_env(
         # stale archive from an interrupted earlier attempt still exists.
         need_pack = True
 
+    output = current_output()
+    env_type = "worker" if is_worker_env else "manager"
     if not need_create and not need_pack:
-        print(
+        output.emit(f"[environment] Reusing cached {env_type} environment and archive.")
+        output.emit(
             f"[environment] Cache hit — shared env: {cache_info.shared_env_dir}, "
-            f"tarball: {cache_info.tar_path}"
+            f"tarball: {cache_info.tar_path}",
+            level="debug",
         )
         return cache_info
 
-    env_type = "worker" if is_worker_env else "manager"
-
     if need_create:
+        output.emit(f"[environment] Creating {env_type} environment with {plan.creator.family}…")
         if cache_info.root.exists():
-            print(
-                f"[environment] Removing stale shared env: {cache_info.root}"
+            output.emit(
+                f"[environment] Removing stale shared env: {cache_info.root}",
+                level="debug",
             )
             _make_dir_writable(str(cache_info.root))
             shutil.rmtree(cache_info.root, ignore_errors=True)
@@ -276,6 +286,7 @@ def ensure_shared_env(
         _write_environment_cache_manifest(cache_info, plan)
 
     if need_pack:
+        output.emit(f"[environment] Packing {env_type} environment…")
         if perf:
             perf.start_timer("pack_environment")
         _pack_conda_env(
@@ -289,8 +300,10 @@ def ensure_shared_env(
                 str(cache_info.tar_path), f"{env_type}_environment_pack"
             )
 
-    print(f"[environment] Locking cache entry as read-only: {cache_info.root}")
+    output.emit(f"[environment] Locking cache entry as read-only: {cache_info.root}", level="debug")
     _make_dir_readonly(str(cache_info.root))
+
+    output.emit(f"[environment] {env_type.capitalize()} environment ready.")
 
     return cache_info
 
@@ -314,7 +327,7 @@ def extract_env_to_instance(
     env_dir = os.path.abspath(
         os.path.join(os.path.expanduser(instance_root), "current_conda_env")
     )
-    print(f"[floability] Extracting environment to: {env_dir}")
+    current_output().emit(f"[floability] Extracting environment to: {env_dir}", level="debug")
 
     try:
         if perf:
@@ -461,11 +474,12 @@ def _prepare_environment_spec(
         is_worker_env=is_worker_env,
     )
     if warnings:
-        print("=" * 50)
-        print("[environment] Environment warnings:")
+        output = current_output()
+        output.emit("=" * 50, level="debug")
+        output.emit("[environment] Environment warnings:", level="warning")
         for warning in warnings:
-            print(f"- {warning}")
-        print("=" * 50)
+            output.emit(f"- {warning}", level="warning")
+        output.emit("=" * 50, level="debug")
 
     post_install_script = env_data.pop("post_install_script", None)
     if post_install_script:
@@ -473,7 +487,9 @@ def _prepare_environment_spec(
         if not script_path.is_absolute():
             script_path = Path(env_yml).resolve().parent / script_path
         post_install_script = str(script_path.resolve())
-        print(f"[environment] Post-installation script: {post_install_script}")
+        current_output().emit(
+            f"[environment] Post-installation script: {post_install_script}", level="debug"
+        )
 
     return env_data, post_install_script
 
@@ -522,31 +538,58 @@ def _run_streaming_command(
     *,
     env: Mapping[str, str] | None = None,
 ) -> None:
-    """Run a command visibly while retaining its output tail for diagnostics."""
+    """Log a command's output and replay it on failure in normal mode."""
+    output = current_output()
     output_tail: deque[str] = deque(maxlen=2000)
-    try:
-        process = subprocess.Popen(
-            command,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-            errors="replace",
-            bufsize=1,
-            env=None if env is None else dict(env),
-        )
-    except FileNotFoundError as error:
-        raise EnvironmentSetupError(
-            f"Required environment command was not found: {command[0]}. "
-            "Activate floability-env and verify the installation with "
-            "'floability --version --verbose'."
-        ) from error
-    if process.stdout is not None:
-        for line in process.stdout:
-            sys.stdout.write(line)
-            sys.stdout.flush()
-            output_tail.append(line)
-    returncode = process.wait()
+    log_path = output.log_dir / "environment.log" if output.log_dir else None
+
+    with ExitStack() as resources:
+        log = None
+        start = 0
+        if log_path:
+            try:
+                log = resources.enter_context(
+                    log_path.open("a", encoding="utf-8", buffering=1)
+                )
+                start = log.tell()
+            except OSError as error:
+                output.emit(f"[environment] Could not open {log_path}: {error}", level="warning")
+                log = None
+
+        try:
+            process = subprocess.Popen(
+                command,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                errors="replace",
+                bufsize=1,
+                env=None if env is None else dict(env),
+            )
+        except FileNotFoundError as error:
+            raise EnvironmentSetupError(
+                f"Required environment command was not found: {command[0]}. "
+                "Activate floability-env and verify the installation with "
+                "'floability --version --verbose'."
+            ) from error
+
+        if process.stdout is not None:
+            for line in process.stdout:
+                output_tail.append(line)
+                if log is not None:
+                    try:
+                        log.write(line)
+                    except OSError as error:
+                        output.emit(f"[environment] Could not write {log_path}: {error}", level="warning")
+                        log = None
+
+                output.emit(line, level="debug" if log is not None else "info", end="")
+
+        returncode = process.wait()
+
     if returncode != 0:
+        if log is not None and log_path and not output.verbose:
+            emit_failure_log(log_path, start=start)
         raise subprocess.CalledProcessError(
             returncode,
             command,
@@ -633,18 +676,14 @@ def _create_conda_env(
     Raises subprocess.CalledProcessError on failure.
     """
 
-    if is_worker_env:
-        print("[environment] Creating worker environment (python + cloudpickle)")
-    else:
-        print("[environment] Creating manager environment (jupyter + cloudpickle)")
-
     env_data, post_install_script = _prepare_environment_spec(
         env_yml,
         is_worker_env=is_worker_env,
     )
 
-    print(f"[environment] Packages: {env_data['dependencies']}")
-    print(f"[environment] Creating env at: {env_path}")
+    output = current_output()
+    output.emit(f"[environment] Packages: {env_data['dependencies']}", level="debug")
+    output.emit(f"[environment] Creating env at: {env_path}", level="debug")
 
     modified_yml: str | None = None
     try:
@@ -682,26 +721,19 @@ def _create_conda_env(
 
         # Optional post-install script
         if post_install_script and os.path.exists(post_install_script):
-            print(f"[environment] Running post-install script: {post_install_script}")
-            result = subprocess.run(
-                build_prefix_run_command(
-                    env_path,
-                    ["bash", post_install_script],
-                    conda_executable=conda_executable,
-                ),
-                env=conda_run_environment(),
-                check=False,
+            output.emit(f"[environment] Running post-install script: {post_install_script}")
+            command = build_prefix_run_command(
+                env_path, ["bash", post_install_script], conda_executable=conda_executable
             )
-            if result.returncode != 0:
-                print(
-                    "[environment] Post-install script failed "
-                    f"(code {result.returncode})"
-                )
+            try:
+                _run_streaming_command(command, env=conda_run_environment())
+            except subprocess.CalledProcessError as error:
                 raise EnvironmentSetupError(
                     "Environment post-install script failed with exit status "
-                    f"{result.returncode}: {post_install_script}"
-                )
-            print("[environment] Post-install script executed successfully.")
+                    f"{error.returncode}: {post_install_script}"
+                ) from error
+
+            output.emit("[environment] Post-install script executed successfully.", level="debug")
 
     except subprocess.CalledProcessError:
         raise
@@ -728,16 +760,18 @@ def _pixi_command_environment(base_dir: str) -> tuple[dict[str, str], Path]:
         )
         command_env["PIXI_CACHE_DIR"] = str(package_cache)
     package_cache.mkdir(parents=True, exist_ok=True)
-    print(f"[environment] Pixi package cache: {package_cache}")
+    output = current_output()
+    output.emit(f"[environment] Pixi package cache: {package_cache}", level="debug")
 
     base_path = Path(base_dir).expanduser().resolve()
     base_path.mkdir(parents=True, exist_ok=True)
     try:
         if package_cache.stat().st_dev != base_path.stat().st_dev:
-            print(
+            output.emit(
                 "[environment] Warning: PIXI_CACHE_DIR is on a different "
                 "filesystem from --base-dir; Pixi may copy packages instead "
-                "of hardlinking them and use more storage."
+                "of hardlinking them and use more storage.",
+                level="warning",
             )
     except OSError:
         pass
@@ -862,7 +896,9 @@ def _create_pixi_env(
             modified_yml = temporary_spec.name
 
         cache_root.parent.mkdir(parents=True, exist_ok=True)
-        print(f"[environment] Creating Pixi workspace at: {cache_root}")
+        current_output().emit(
+            f"[environment] Creating Pixi workspace at: {cache_root}", level="debug"
+        )
         try:
             _run_streaming_command(
                 [
@@ -927,6 +963,7 @@ def _create_pixi_env(
                     "Environment post-install script was not found: "
                     f"{post_install_script}"
                 )
+            current_output().emit(f"[environment] Running post-install script: {post_install_script}")
             command = [
                 pixi_executable,
                 "run",
@@ -1001,7 +1038,7 @@ def _pack_conda_env(
     Raises subprocess.CalledProcessError on failure.
     """
     _ensure_conda_history_file(env_path)
-    print(f"[environment] Packing '{env_path}' → '{tar_path}'")
+    current_output().emit(f"[environment] Packing '{env_path}' → '{tar_path}'", level="debug")
     pack_command = [
         packer_executable or "conda-pack",
         "-p",
@@ -1025,7 +1062,7 @@ def _pack_conda_env(
             "Environment packing failed with exit status "
             f"{error.returncode}. Review the original conda-pack output above."
         ) from error
-    print(f"[environment] Packed: {tar_path}")
+    current_output().emit(f"[environment] Packed: {tar_path}", level="debug")
 
 
 # -----------------------------------------------------------------------------
@@ -1066,7 +1103,7 @@ def _compute_env_hash(env_yml: str) -> str:
             with open(script_path, "r") as f:
                 hash_content += f.read()
         else:
-            print(
+            current_output().emit(
                 f"[environment] Warning: Post-install script not found at {script_path}"
             )
 

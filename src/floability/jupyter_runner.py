@@ -5,18 +5,21 @@ import threading
 import os
 import time
 import re
+from pathlib import Path
 
 from .environment_toolchain import build_prefix_run_command
+from .output import ConsoleOutput, current_output, emit_failure_log
 from .utils import get_system_information
 
 
-def print_instructions_for_accessing_jupyter(port, token, stdout_file):
+def print_instructions_for_accessing_jupyter(
+    port, token, stdout_file, output: ConsoleOutput | None = None
+):
+    output = output or current_output()
     system_info = get_system_information()
     ip_address = system_info.get("access_address", "remote.yourdomain.edu")
     username = system_info.get("username", "user")
     
-    print(f"[jupyter] Detected JupyterLab URL with port {port} and token {token}.")
-
     instructions = f"""[jupyter] JupyterLab is running on port {port} on {ip_address}.
     
     You can access it using one of the following URLs:
@@ -37,10 +40,10 @@ def print_instructions_for_accessing_jupyter(port, token, stdout_file):
             f"\n[jupyter] You can access full jupyterlab log at {stdout_file}\n"
         )
 
-    print(f"\n{instructions}")
+    output.emit(f"\n{instructions}")
 
 
-def monitor_stdout(stdout_file):
+def monitor_stdout(stdout_file, output: ConsoleOutput):
     with open(stdout_file, "r") as f:
         while True:
             line = f.readline()
@@ -53,7 +56,7 @@ def monitor_stdout(stdout_file):
 
                 # todo: verify this approach of getting port and token
 
-                print_instructions_for_accessing_jupyter(port, token, stdout_file)
+                print_instructions_for_accessing_jupyter(port, token, stdout_file, output)
 
                 break
             else:
@@ -81,13 +84,14 @@ def start_jupyterlab(
     if notebook_path:
         jupyterlab_args.append(notebook_path)
 
-    print(
-        f"[jupyter] Starting JupyterLab on port {port} if available. Correct port will be displayed after starting."
+    output = current_output()
+    output.emit(
+        f"[jupyter] Preferred port: {port}; notebook: {notebook_path or '(none)'}",
+        level="debug",
     )
-    print(f"[jupyter] Notebook: {notebook_path if notebook_path else '(none)'}")
 
     if working_dir:
-        print(f"[jupyter] Working directory: {working_dir}")
+        output.emit(f"[jupyter] Working directory: {working_dir}", level="debug")
 
     if conda_env_dir:
         jupyterlab_path = os.path.join(conda_env_dir, "bin", "jupyter-lab")
@@ -100,8 +104,10 @@ def start_jupyterlab(
 
     try:
         stdout_file = os.path.join(run_dir, "jupyterlab.stdout")
-
-        print(f"[jupyter] JupyterLab stdout: {os.path.abspath(stdout_file)}")
+        output.emit(
+            f"[jupyter] JupyterLab stdout: {os.path.abspath(stdout_file)}",
+            level="debug",
+        )
 
         # A new process group lets cleanup.py stop conda run and its children.
         with open(stdout_file, "w") as stdout:
@@ -115,13 +121,20 @@ def start_jupyterlab(
                 start_new_session=True,
             )
 
-            print(
-                f"[jupyter] JupyterLab process started with PID {proc.pid} and PGID {os.getpgid(proc.pid)}"
-            )
+            if output.verbose:
+                try:
+                    pgid = os.getpgid(proc.pid)
+                except ProcessLookupError:
+                    pgid = "unavailable"
+                output.emit(
+                    f"[jupyter] JupyterLab process started with PID {proc.pid} "
+                    f"and PGID {pgid}",
+                    level="debug",
+                )
 
             monitor_thread = threading.Thread(
                 target=monitor_stdout,
-                args=(stdout_file,),
+                args=(stdout_file, output),
                 daemon=True,
             )
             monitor_thread.start()
@@ -165,10 +178,11 @@ def execute_notebook(
     try:
         stdout_file = os.path.join(run_dir, "notebook-execution.log")
 
-        print(f"[jupyter] Notebook execution log: {os.path.abspath(stdout_file)}")
+        output = current_output()
+        output.emit(f"[jupyter] Notebook execution log: {os.path.abspath(stdout_file)}")
 
         if working_dir:
-            print(f"[jupyter] Executing notebook from working directory: {working_dir}")
+            output.emit(f"[jupyter] Working directory: {working_dir}", level="debug")
 
         with open(stdout_file, "w") as stdout:
             proc = subprocess.Popen(
@@ -185,12 +199,13 @@ def execute_notebook(
 
             proc.wait()  # Wait for the process to complete
 
-            if proc.returncode == 0:
-                print(f"[jupyter] Notebook executed successfully: {notebook_path}")
-                return True
-            else:
-                print(f"[jupyter] Error executing notebook: {notebook_path}")
-                return False
+        if proc.returncode == 0:
+            message = "[jupyter] Notebook executed successfully"
+            output.emit(f"{message}: {notebook_path}" if output.verbose else f"{message}.")
+            return True
+
+        emit_failure_log(Path(stdout_file), redact_tokens=True)
+        return False
     except FileNotFoundError:
         raise RuntimeError(
             "Notebook execution could not start because 'jupyter' was not "

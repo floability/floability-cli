@@ -11,6 +11,8 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+from .output import current_output
+
 SUPPORTED_ENVIRONMENT_CREATORS = ("auto", "conda", "pixi")
 _MISSING_CONDA_RUNNER = (
     "Conda is required to launch Python environments, including those created "
@@ -252,15 +254,24 @@ def resolve_environment_plan(
 
 def print_environment_plan(plan: EnvironmentPlan, spec_path: str | Path) -> None:
     """Print a compact, user-visible account of the selected toolchain."""
+    output = current_output()
     creator_version = plan.creator.version or "unknown version"
     packer_version = plan.packer.version or "unknown version"
-    print("[environment] Resolved environment plan")
-    print(f"[environment] Type          : {plan.environment_type}")
-    print(f"[environment] Specification : {plan.spec_format} ({spec_path})")
-    print(f"[environment] Creator       : {plan.creator.family} ({creator_version})")
-    print(f"[environment] Artifact      : {plan.artifact_format}")
-    print(f"[environment] Packer        : {plan.packer.family} ({packer_version})")
-    print(f"[environment] Runtime       : {plan.runner.family}")
+    output.emit("[environment] Resolved environment plan", level="debug")
+    output.emit(f"[environment] Type          : {plan.environment_type}", level="debug")
+    output.emit(
+        f"[environment] Specification : {plan.spec_format} ({spec_path})", level="debug"
+    )
+    output.emit(
+        f"[environment] Creator       : {plan.creator.family} ({creator_version})",
+        level="debug",
+    )
+    output.emit(f"[environment] Artifact      : {plan.artifact_format}", level="debug")
+    output.emit(
+        f"[environment] Packer        : {plan.packer.family} ({packer_version})",
+        level="debug",
+    )
+    output.emit(f"[environment] Runtime       : {plan.runner.family}", level="debug")
 
 
 def build_prefix_run_command(

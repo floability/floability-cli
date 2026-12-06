@@ -607,6 +607,7 @@ def test_execute_batch_dispatches_shell_entrypoint(monkeypatch, tmp_path):
             "working_dir": str(ctx.workflow_dir),
             "extra_env": {"SETTING": "yes"},
             "cleanup_manager": cleanup,
+            "output": ctx.output,
         }
     ]
 

@@ -5,6 +5,8 @@ from urllib.parse import urlparse
 from typing import Dict, Any, Optional, Tuple
 from pelicanfs.core import PelicanFileSystem
 
+from ..output import current_output
+
 
 # ---------------- helpers ----------------
 def _safe_basename(name_or_path: str) -> str:
@@ -290,7 +292,7 @@ def pelican_directory_download(
         raise IOError(f"Failed to list directory {url}: {e}")
     
     if not files:
-        print(f"[pelican] Warning: No files found in {url}")
+        current_output().emit(f"[pelican] Warning: No files found in {url}")
         return dest_path
     
     # Download each file, preserving directory structure
@@ -315,7 +317,7 @@ def pelican_directory_download(
         file_url = f"{u.scheme}://{u.netloc}{remote_path}"
         
         if show_progress:
-            print(f"[pelican] ({idx}/{total_files}) Downloading {rel_path}")
+            current_output().emit(f"[pelican] ({idx}/{total_files}) Downloading {rel_path}")
         
         try:
             pelican_file_download(
@@ -328,14 +330,14 @@ def pelican_directory_download(
         except Exception as e:
             failed.append((rel_path, str(e)))
             if show_progress:
-                print(f"[pelican] Error downloading {rel_path}: {e}")
+                current_output().emit(f"[pelican] Error downloading {rel_path}: {e}")
     
     if failed:
-        print(f"[pelican] Warning: {len(failed)}/{total_files} files failed to download")
+        current_output().emit(f"[pelican] Warning: {len(failed)}/{total_files} files failed to download")
         for rel_path, error in failed[:5]:  # Show first 5 failures
-            print(f"[pelican]   - {rel_path}: {error}")
+            current_output().emit(f"[pelican]   - {rel_path}: {error}")
         if len(failed) > 5:
-            print(f"[pelican]   ... and {len(failed) - 5} more")
+            current_output().emit(f"[pelican]   ... and {len(failed) - 5} more")
     
     return dest_path
 

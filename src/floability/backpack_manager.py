@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any, Dict
 
 from .instance_metadata import compute_file_hash, record_sync_manifest
+from .output import current_output
 
 
 SUPPORTED_WORKFLOW_SUFFIXES = {".ipynb", ".py", ".sh"}
@@ -42,20 +43,20 @@ def sync_workflow_to_backpack(
     backpack_path = Path(backpack_dir).resolve()
 
     if not workflow_path.exists():
-        print(
+        current_output().emit(
             f"[floability] Warning: Workflow directory does not exist: {workflow_dir}"
         )
         return False
 
     if not backpack_path.exists():
-        print(
+        current_output().emit(
             f"[floability] Warning: Backpack directory does not exist: {backpack_dir}"
         )
         return False
 
-    print("[floability] Syncing workflow files from instance to backpack...")
-    print(f"[floability]   Source: {workflow_dir}")
-    print(f"[floability]   Target: {backpack_dir}")
+    current_output().emit("[floability] Syncing workflow files from instance to backpack...")
+    current_output().emit(f"[floability]   Source: {workflow_dir}", level="debug")
+    current_output().emit(f"[floability]   Target: {backpack_dir}", level="debug")
 
     selected_files: dict[Path, Path] = {}
     requested_paths = [*(copied_paths or ()), *(extra_paths or ())]
@@ -66,7 +67,7 @@ def sync_workflow_to_backpack(
             source = workflow_path / relative_path
             _collect_sync_files(source, workflow_path, selected_files)
         except ValueError as e:
-            print(f"[floability]   Skipping sync path '{requested_path}': {e}")
+            current_output().emit(f"[floability]   Skipping sync path '{requested_path}': {e}")
 
     synced_files_manifest = []
     for relative_path, source in sorted(
@@ -85,9 +86,9 @@ def sync_workflow_to_backpack(
             }
             synced_files_manifest.append(file_info)
             if verbose:
-                print(f"[floability]     ✓ {relative_path}")
+                current_output().emit(f"[floability]     ✓ {relative_path}")
         except (OSError, ValueError) as e:
-            print(f"[floability]     ✗ Failed to sync {relative_path}: {e}")
+            current_output().emit(f"[floability]     ✗ Failed to sync {relative_path}: {e}")
 
     # Record sync manifest
     if metadata_dir and synced_files_manifest:
@@ -99,20 +100,20 @@ def sync_workflow_to_backpack(
                 backpack_path,
             )
             if verbose:
-                print(
+                current_output().emit(
                     f"[floability]   Recorded sync manifest: {metadata_dir}/sync.json"
                 )
         except Exception as e:
-            print(f"[floability]   Warning: Could not record sync manifest: {e}")
+            current_output().emit(f"[floability]   Warning: Could not record sync manifest: {e}")
 
     if synced_files_manifest:
-        print(
+        current_output().emit(
             "[floability] Successfully synced "
             f"{len(synced_files_manifest)} file(s) to backpack"
         )
         return True
     else:
-        print("[floability] No files to sync")
+        current_output().emit("[floability] No files to sync")
         return False
 
 
@@ -187,39 +188,40 @@ def resolve_backpack_args(args) -> None:
 
     backpack_dir = Path(args.backpack).resolve()
     if not backpack_dir.is_dir():
-        print(f"[floability] Error: Backpack directory not found: {backpack_dir}")
+        current_output().emit(f"[floability] Error: Backpack directory not found: {backpack_dir}")
         return
 
-    print(f"[floability] Processing backpack: {backpack_dir.stem}")
+    current_output().emit(f"[floability] Processing backpack: {backpack_dir.stem}")
 
     # Data spec
     if not getattr(args, "data_spec", None):
         candidate = backpack_dir / "data" / "data.yml"
         if candidate.is_file():
             args.data_spec = str(candidate)
-            print(f"[floability] Using data spec from backpack: {args.data_spec}")
+            current_output().emit(f"[floability] Using data spec from backpack: {args.data_spec}", level="debug")
 
     # Compute spec
     if not getattr(args, "compute_spec", None):
         candidate = backpack_dir / "compute" / "compute.yml"
         if candidate.is_file():
             args.compute_spec = str(candidate)
-            print(f"[floability] Using compute spec from backpack: {args.compute_spec}")
+            current_output().emit(f"[floability] Using compute spec from backpack: {args.compute_spec}", level="debug")
 
     # Manager environment
     if not getattr(args, "environment", None):
         candidate = backpack_dir / "software" / "environment.yml"
         if candidate.is_file():
             args.environment = str(candidate)
-            print(f"[floability] Using environment from backpack: {args.environment}")
+            current_output().emit(f"[floability] Using environment from backpack: {args.environment}", level="debug")
 
     # Worker environment
     if not getattr(args, "worker_environment", None):
         candidate = backpack_dir / "software" / "worker-environment.yml"
         if candidate.is_file():
             args.worker_environment = str(candidate)
-            print(
-                f"[floability] Using worker environment from backpack: {args.worker_environment}"
+            current_output().emit(
+                f"[floability] Using worker environment from backpack: {args.worker_environment}",
+                level="debug",
             )
 
     args.backpack_root = str(backpack_dir)
@@ -263,7 +265,7 @@ def validate_backpack_structure(
 
     if not result["exists"]:
         result["problems"].append(f"Backpack directory not found: {backpack_dir}")
-        print(f"[floability] Error: Backpack directory not found: {backpack_dir}")
+        current_output().emit(f"[floability] Error: Backpack directory not found: {backpack_dir}")
         return result
 
     # workflow/
@@ -271,7 +273,7 @@ def validate_backpack_structure(
     if not wf_dir.exists():
         msg = "Missing workflow/ directory"
         result["problems"].append(msg)
-        print(f"[floability] Warning: {msg}")
+        current_output().emit(f"[floability] Warning: {msg}")
     else:
         result["workflow_files"] = sorted(
             (
@@ -287,7 +289,7 @@ def validate_backpack_structure(
         if require_workflow and not result["workflow_files"]:
             msg = "workflow/ has no .ipynb, .py, or .sh entrypoints"
             result["problems"].append(msg)
-            print(f"[floability] Warning: {msg}")
+            current_output().emit(f"[floability] Warning: {msg}")
 
     # software/
     sw_dir = root / "software"
@@ -297,15 +299,16 @@ def validate_backpack_structure(
         result["has_environment"] = env_yml.is_file()
         result["has_worker_environment"] = worker_env_yml.is_file()
     else:
-        print("[floability] Info: No software/ directory found (using defaults if any)")
+        current_output().emit("[floability] Info: No software/ directory found (using defaults if any)", level="debug")
 
     # compute/
     comp_dir = root / "compute"
     if comp_dir.exists():
         result["has_compute_spec"] = (comp_dir / "compute.yml").is_file()
     else:
-        print(
-            "[floability] Info: No compute/ directory found (will use CLI overrides or defaults)"
+        current_output().emit(
+            "[floability] Info: No compute/ directory found (will use CLI overrides or defaults)",
+            level="debug",
         )
 
     # data/
@@ -313,7 +316,7 @@ def validate_backpack_structure(
     if data_dir.exists():
         result["has_data_spec"] = (data_dir / "data.yml").is_file()
     else:
-        print("[floability] Info: No data/ directory found (data ops may be skipped)")
+        current_output().emit("[floability] Info: No data/ directory found (data ops may be skipped)", level="debug")
 
     return result
 

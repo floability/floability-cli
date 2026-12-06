@@ -433,7 +433,12 @@ def test_run_registers_worker_state_reconciliation(tmp_path, monkeypatch):
     factory_process = SimpleNamespace(pid=43210)
     cleanup = CleanupRegistration()
     reconcile_calls = []
-    context = SimpleNamespace(root=tmp_path)
+    context = run_ops.InstanceContext(
+        root=tmp_path,
+        paths={},
+        metadata_file=tmp_path / "metadata" / "run.json",
+        workflow_dir=tmp_path / "workflow",
+    )
     environment = SimpleNamespace(env_dir="/tmp/env", instance_env={})
 
     monkeypatch.setattr(
