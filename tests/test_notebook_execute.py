@@ -778,12 +778,16 @@ def test_instance_environment_records_disabled_workers(monkeypatch, tmp_path):
 
 
 @pytest.mark.parametrize("exit_code, expected", [(0, True), (7, False)])
-def test_execute_shell_script_propagates_exit_status(tmp_path, exit_code, expected):
+@pytest.mark.parametrize("relative_path", ["entrypoint.sh", "analysis/entrypoint.sh"])
+def test_execute_shell_script_propagates_exit_status(
+    tmp_path, exit_code, expected, relative_path
+):
     workflow = tmp_path / "workflow"
     logs = tmp_path / "logs"
     workflow.mkdir()
     logs.mkdir()
-    script = workflow / "entrypoint.sh"
+    script = workflow / relative_path
+    script.parent.mkdir(parents=True, exist_ok=True)
     script.write_text(f"printf 'shell output\\n'\nexit {exit_code}\n")
 
     result = run_ops.execute_shell_script(
@@ -795,7 +799,7 @@ def test_execute_shell_script_propagates_exit_status(tmp_path, exit_code, expect
 
     assert result is expected
     log = (logs / "workflow.log").read_text()
-    assert "command: /bin/bash entrypoint.sh" in log
+    assert f"command: /bin/bash {script}" in log
     assert "shell output" in log
 
 

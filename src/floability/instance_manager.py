@@ -20,6 +20,9 @@ from .instance_metadata import create_instance_metadata, update_instance_metadat
 from .output import current_output
 
 
+WORKFLOW_COPY_EXCLUDES = (".ipynb_checkpoints", "__pycache__", "vine-run-info", ".git")
+
+
 """
 Instance manager module.
 
@@ -78,7 +81,7 @@ def create_latest_symlink(
 def copy_workflow_directory(
     source_workflow_dir: Path,
     dest_workflow_dir: Path,
-    skip_patterns: Optional[list] = None,
+    skip_patterns: list[str] | tuple[str, ...] | None = None,
     copied_paths: Optional[list[Path]] = None,
 ) -> int:
     """Copy entire workflow directory contents from backpack to instance.
@@ -93,7 +96,7 @@ def copy_workflow_directory(
         Number of files copied
     """
     if skip_patterns is None:
-        skip_patterns = [".ipynb_checkpoints", "__pycache__", "vine-run-info", ".git"]
+        skip_patterns = WORKFLOW_COPY_EXCLUDES
     
     if not source_workflow_dir.exists():
         current_output().emit(f"[floability] Warning: Source workflow directory not found: {source_workflow_dir}")
